@@ -17,13 +17,13 @@ INSERT INTO users (name, role, email, password) VALUES
 INSERT INTO documents (name, filiere, encadrant, author, year, company, status, uploaded_by) VALUES
     ('Retrieval-Augmented Generation for Academic Search',
      'GI-ILSI', 'Dr. Karim Bensalem', 'Sara Mekki', 2024,
-     'Centre de recherche en informatique', 'indexed', 1),
+     'Centre de recherche en informatique', 'waiting', 1),
     ('Arabic Handwritten Text Recognition using Deep Learning',
      'IATD', 'Pr. Nadia Mansouri', 'Omar Belkacem', 2023,
-     'Laboratoire IA', 'indexed', 1),
+     'Laboratoire IA', 'waiting', 1),
     ('Security of IoT Networks: A Survey',
      'GEE', 'Dr. Samir Ould Ali', 'Nour Ait Saadi', 2025,
-     'Algerie Telecom', 'error', 1),
+     'Algerie Telecom', 'waiting', 1),
     ('Optimisation des chaines logistiques par apprentissage par renforcement',
      'GIP', 'Pr. Leila Bouzid', 'Riad Boumediene', 2024,
      'Cevital', 'waiting', 1);

@@ -19,12 +19,14 @@ Interactive docs:
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
 import psycopg
+from backend.app.ingestion.routes import router as ingestion_router
 from fastapi import (
     Depends,
     FastAPI,
@@ -111,7 +113,7 @@ def store_pdf(digest: str, data: bytes) -> tuple[str, Path, bool]:
         temp.write_bytes(data)
         temp.replace(target)
 
-    return f"pdf/{stored_name}", target, not existed
+    return f"{PDF_DIR.name}/{stored_name}", target, not existed
 
 
 def resolve_stored_pdf(file_path: Optional[str]) -> Optional[Path]:
@@ -120,7 +122,7 @@ def resolve_stored_pdf(file_path: Optional[str]) -> Optional[Path]:
         return None
     candidate = Path(file_path)
     if not candidate.is_absolute():
-        candidate = BASE_DIR / candidate
+        candidate = PDF_DIR.parent / candidate
     try:
         resolved = candidate.resolve()
         resolved.relative_to(PDF_DIR)
@@ -1159,3 +1161,42 @@ async def add_document(
         DOCUMENT_SELECT + " WHERE d.id = %s", (row["id"],)
     ).fetchone()
     return row
+
+
+# --------------------------------------------------------------------------- #
+# Ingestion pipeline routes (POC)
+# --------------------------------------------------------------------------- #
+# TODO: restrict to a "librarian" role once it is part of the users schema;
+# admin is used until then.
+app.include_router(ingestion_router, dependencies=[Depends(require_admin)])
+
+
+@app.on_event("startup")
+def ensure_bm25_index() -> None:
+    """Rebuild BM25 from Chroma when the persisted index file is missing."""
+    logger = logging.getLogger(__name__)
+    try:
+        from backend.app.config import settings as ingestion_settings
+
+        if ingestion_settings.bm25_path.exists():
+            return
+        if not ingestion_settings.chroma_dir.exists():
+            return
+
+        import chromadb
+
+        client = chromadb.PersistentClient(
+            path=str(ingestion_settings.chroma_dir),
+            settings=chromadb.Settings(anonymized_telemetry=False),
+        )
+        if client.get_or_create_collection("chunks").count() == 0:
+            return
+
+        from backend.app.ingestion.bm25_index import rebuild_bm25
+        from backend.app.ingestion.indexing import ChromaIndex
+
+        rebuild_bm25(ChromaIndex(ingestion_settings), ingestion_settings)
+        logger.info("Rebuilt BM25 index at startup.")
+    except Exception as exc:
+        logger.warning("BM25 startup rebuild failed: %s", exc)
+

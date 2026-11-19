@@ -13,8 +13,27 @@ university's research papers.
 
 ```
 backend/
-  main.py            FastAPI app: auth, users/document CRUD, PDF storage; remaining stubs for chat/history
+  main.py            FastAPI app: auth, users/document CRUD, PDF storage; ingestion router
   requirements.txt   Python dependencies
+  app/
+    config.py        ingestion settings (env/.env)
+    db.py            PostgreSQL helpers
+    llm.py           LLM/VLM provider abstraction + FakeLLM
+    ingestion/
+      validate.py    magic-byte PDF validation, size, sha256
+      extract.py     PyMuPDF pages, blocks, headings/sections
+      ocr.py         optional Tesseract page OCR
+      figures.py     image/table extraction, captions, on-demand crops
+      metadata.py    heuristics + one LLM metadata proposal
+      chunking.py    section-aware overlapping chunks
+      embeddings.py  sentence-transformers + fake test embeddings
+      indexing.py    Chroma `chunks` / `figures` collections
+      bm25_index.py  persisted BM25 over Chroma chunk documents
+      pipeline.py    orchestration, statuses, cleanup
+      tasks.py       synchronous task entry point (Celery optional)
+      cli.py         ingest / reindex / delete / status
+      routes.py      FastAPI ingestion routes
+  tests/             pytest fixtures and pipeline tests
 database/
   01_create_database.sql
   02_schema.sql      final schema (users, documents, history, citation, messages)
@@ -24,6 +43,7 @@ database/
   06_documents_metadata.sql   historical migration
   07_document_files_integrity.sql  historical (superseded)
   08_move_pdfs_to_disk.py     one-time migration of old DB-stored PDFs to ./pdf
+  09_ingestion.sql            keywords, status_detail, validated columns
 pdf/                  uploaded PDFs, named pdf/<sha256>.pdf
 frontend/
   src/
@@ -86,7 +106,11 @@ credentials.
 - `file_size` is the actual uploaded byte count; a check constraint keeps it at
   or below 50 MiB. Metadata-only documents may have `NULL` file fields.
 - `documents.status` uses the `document_status` enum:
-  `waiting`, `running`, `indexed`, `error` (default `waiting`).
+  `waiting`, `running`, `indexed`, `error` (default `waiting`). For the ingestion
+  pipeline, `waiting` is the pending state. `status_detail` (JSONB) records page
+  and chunk counts, failed pages, OCR pages, and error stage/message.
+- Ingestion adds `keywords` (comma-separated string), `status_detail`, and
+  `validated` (document-level human validation flag) to `documents`.
 - `documents.filiere` and `citation.filiere` use the `filiere_enum` type:
   `IATD`, `GED`, `CIVIL`, `GEE`, `GIP`, `GI-ILSI`, `GME`, `GMP`, `GMS`,
   `GM-CISM`. The API rejects any other value with **422**.
@@ -135,6 +159,106 @@ uvicorn backend.main:app --reload --port 8000
 | `JWT_SECRET_KEY` | `dev-only-change-me` (change outside development) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` (24 hours) |
 | `PDF_DIR` | `<project>/pdf` |
+| `DATA_DIR` | `backend/data` |
+| `CHROMA_DIR` | `<DATA_DIR>/chroma` |
+| `BM25_PATH` | `<DATA_DIR>/bm25.pkl` |
+| `MAX_UPLOAD_MB` | `50` |
+| `EMBEDDING_PROVIDER` | `sentence` (`fake` for offline runs) |
+| `EMBEDDING_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
+| `CHUNK_TOKENS` / `CHUNK_OVERLAP_RATIO` | `500` / `0.12` |
+| `OCR_LANGS` | `fra+eng` |
+| `LLM_PROVIDER` | `auto` (`deepseek` if a key is present, else `fake`) |
+| `LLM_MODEL` | `deepseek-chat` |
+| `LLM_BASE_URL` | `https://api.deepseek.com` |
+| `DEEPSEEK_API_KEY` | from `backend/.env` (also accepts `DEEPSEEK-API-KEY`) |
+
+## Ingestion pipeline (POC)
+
+The CLI is the primary interface. Run it from `backend/`:
+
+```powershell
+cd backend
+python -m app.ingestion.cli ingest C:\path\to\report.pdf
+python -m app.ingestion.cli ingest C:\path\to\folder
+python -m app.ingestion.cli reindex 12
+python -m app.ingestion.cli delete 12
+python -m app.ingestion.cli status 12
+```
+
+Useful offline options:
+
+```powershell
+python -m app.ingestion.cli --embedding-provider fake --llm-provider fake ingest .\reports
+```
+
+Pipeline order: magic-byte validation + size + SHA-256 dedup → per-page native/OCR
+text → PyMuPDF sections/headings → figures/tables (bbox + caption, on-demand
+crop, optional VLM description) → one LLM metadata proposal (untrusted PDF text
+is delimited) → section-aware overlapping chunks → embeddings → Chroma
+`chunks` and `figures` → BM25 rebuild → `status='indexed'`.
+
+- Statuses: `waiting` (pending), `running`, `indexed`, `error`. Failure details
+  and page counts are in `documents.status_detail`.
+- Duplicate content returns 409 / `DuplicateDocumentError` and creates nothing.
+- A failed pipeline deletes that document's Chroma entries before setting
+  `status='error'`.
+- Reindexing deletes existing vectors by `document_id` and rebuilds them.
+- Chroma ids are `{document_id}:c:{n}` and `{document_id}:f:{n}`.
+- `update_document_metadata` writes PostgreSQL first, then updates Chroma
+  metadata; deleting a document removes PostgreSQL rows, Chroma entries and the
+  PDF file.
+- OCR is optional. Install Tesseract and `pytesseract` to enable it; without the
+  Tesseract binary, low-text pages are logged and skipped.
+- Tests use deterministic fake embeddings and a fake LLM, so no model download
+  or network call is needed.
+
+FastAPI ingestion routes are mounted under `/documents` (admin auth for now;
+TODO: add the librarian role). Uploads return 202 and run in a background task.
+
+### Tests
+
+```powershell
+python -m pytest backend/tests -q
+```
+
+Tests use `rag_test` PostgreSQL database. The session fixture creates it if
+missing and applies `02_schema.sql` via `docker exec my-postgres psql`.
+They use deterministic fake embeddings and a fake LLM, so no model download or
+network call is needed. Current result: **88 passed**.
+
+### Verification status on this machine
+
+Verified:
+
+- 88 unit/integration tests pass (dedup, validation, per-page OCR decision,
+  chunk metadata, deterministic ids, idempotent reindex, failure cleanup,
+  metadata sync, delete, figures, BM25).
+- CLI `ingest`, `status`, `reindex`, and `delete` work on `rag_test` with fake
+  providers.
+- The real multilingual sentence-transformers model downloaded successfully
+  (384-dimensional vectors) and semantic Chroma search ranked the correct
+  document first for two distinct queries.
+- The FastAPI ingestion routes were exercised end-to-end: unauthenticated 401,
+  missing 404, invalid PDF 422, duplicate 409, valid upload 202 →
+  `indexed` → delete 204.
+- DeepSeek text LLM is reachable from `backend/.env` (a minimal call returned
+  `OK`).
+
+Not verified / limitations:
+
+- **Tesseract is not installed on this machine.** `ocr_available()` is false.
+  Per-page OCR selection is tested by injecting a fake OCR function; real
+  scanned-page OCR was not verified. Install the Tesseract binary and put it on
+  `PATH` to enable it.
+- **No vision-capable model is configured.** DeepSeek is text-only, so real
+  figure image descriptions were not verified. Figures are still extracted,
+  cropped and indexed with caption/description fields; the description may be
+  empty when the VLM call fails.
+- **Celery is not installed.** The POC uses synchronous pipeline functions and
+  FastAPI background tasks; no Celery worker or broker was verified.
+- The users schema has no `librarian` role yet; ingestion routes use the existing
+  admin dependency with a marked TODO.
+- Heading/caption detection are heuristics and may need tuning on real reports.
 
 ### Declared endpoints
 

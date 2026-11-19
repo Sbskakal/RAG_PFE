@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS documents (
     file_size    BIGINT,
     sha256       TEXT,                      -- content hash, unique when present
     uploaded_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    keywords     TEXT,
+    status_detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+    validated    BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT documents_sha256_key UNIQUE (sha256),
     CONSTRAINT documents_file_size_check
         CHECK (file_size IS NULL OR (file_size >= 0 AND file_size <= 52428800))
