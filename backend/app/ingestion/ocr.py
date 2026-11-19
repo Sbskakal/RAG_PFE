@@ -37,8 +37,8 @@ def ocr_available() -> bool:
     return bool(_available)
 
 
-def ocr_page(page: fitz.Page, langs: str) -> str:
-    """Render ``page`` at 200 dpi and OCR it with the given language list.
+def ocr_page(page: fitz.Page, langs: str, dpi: int = OCR_DPI) -> str:
+    """Render ``page`` at ``dpi`` (default 200) and OCR it with ``langs``.
 
     Returns an empty string on any failure (missing binary, bad languages,
     corrupt page).  Callers must treat this as best-effort text.
@@ -49,7 +49,7 @@ def ocr_page(page: fitz.Page, langs: str) -> str:
     try:
         import pytesseract
 
-        pixmap = page.get_pixmap(dpi=OCR_DPI)
+        pixmap = page.get_pixmap(dpi=dpi)
         mode = {1: "L", 3: "RGB", 4: "RGBA"}.get(pixmap.n, "RGB")
         image = Image.frombytes(mode, (pixmap.width, pixmap.height), pixmap.samples)
         if mode == "RGBA":

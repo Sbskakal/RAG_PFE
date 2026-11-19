@@ -143,9 +143,11 @@ class ChromaIndex:
         cfg: Settings = settings,
         embeddings: EmbeddingProvider | None = None,
         client: chromadb.ClientAPI | None = None,
+        collection_suffix: str = "",
     ) -> None:
         self.cfg = cfg
         self.embeddings = embeddings if embeddings is not None else get_embeddings(cfg)
+        self.collection_suffix = collection_suffix
 
         if client is None:
             self.cfg.chroma_dir.mkdir(parents=True, exist_ok=True)
@@ -155,8 +157,12 @@ class ChromaIndex:
             )
         self.client = client
 
-        self.chunks = self._get_or_create_collection(CHUNK_COLLECTION)
-        self.figures = self._get_or_create_collection(FIGURE_COLLECTION)
+        self.chunks = self._get_or_create_collection(
+            f"{CHUNK_COLLECTION}{collection_suffix}"
+        )
+        self.figures = self._get_or_create_collection(
+            f"{FIGURE_COLLECTION}{collection_suffix}"
+        )
 
     # -- collections --------------------------------------------------------
 

@@ -21,11 +21,16 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
 import psycopg
+from backend.app.config import settings as ingestion_settings
+from backend.app.ingestion.embeddings import get_embeddings
+from backend.app.ingestion.indexing import ChromaIndex
 from backend.app.ingestion.routes import router as ingestion_router
 from fastapi import (
     Depends,
@@ -64,6 +69,26 @@ app.add_middleware(
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+logger = logging.getLogger(__name__)
+
+# The embedding model and Chroma client are expensive to create; share one
+# retrieval index per server process.
+_retrieval_index: Optional[ChromaIndex] = None
+_retrieval_lock = threading.Lock()
+
+
+def get_retrieval_index() -> ChromaIndex:
+    global _retrieval_index
+    if _retrieval_index is None:
+        with _retrieval_lock:
+            if _retrieval_index is None:
+                ingestion_settings.ensure_directories()
+                _retrieval_index = ChromaIndex(
+                    ingestion_settings,
+                    get_embeddings(ingestion_settings),
+                )
+    return _retrieval_index
 
 
 # --------------------------------------------------------------------------- #
@@ -297,12 +322,27 @@ class ChatRequest(BaseModel):
     message: str
     # When omitted, the backend creates a new history for the user.
     history_id: Optional[int] = None
+    top_k: int = 3
 
 
 class ChatResponse(BaseModel):
     history_id: int
     user_message: MessageOut
     answer: MessageOut
+
+
+class RetrievedChunk(BaseModel):
+    id: str
+    text: str
+    metadata: dict = {}
+    distance: Optional[float] = None
+    score: Optional[float] = None
+
+
+class RetrievalResponse(BaseModel):
+    message: str
+    top_k: int
+    results: list[RetrievedChunk]
 
 
 class DocumentCreate(BaseModel):
@@ -582,33 +622,61 @@ async def get_citation(
 # RAG chat
 # --------------------------------------------------------------------------- #
 
-@app.post("/chat")
-async def chat(
+@app.post("/chat", response_model=RetrievalResponse)
+def chat(
     payload: ChatRequest,
-    user: Optional[dict] = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
 ):
     """
-    Answer a user question with retrieval + LLM, then persist the exchange.
+    Embed the user's message and return the most relevant indexed chunks.
 
-    Should:
-      1. Resolve the history: use payload.history_id when provided (and verify
-         it belongs to current_user), otherwise create a new history titled
-         from the first ~60 characters of the question.
-      2. Save the human message (sender="human", meta_data=NULL).
-      3. RETRIEVAL PHASE:
-         - Convert the question to an embedding.
-         - Search the documents/citation vectors (pgvector or an in-memory index)
-           restricted to the university's papers.
-         - Keep the best chunks (document, filiere, encadrant, page).
-      4. PROMPT PHASE:
-         - Build the LLM prompt from the retrieved chunks + recent history.
-         - Call the LLM and ask it to cite its sources.
-      5. PERSISTENCE PHASE:
-         - INSERT the AI message (sender="ai") with meta_data = citation id of the
-           main source used (create a citation row if needed).
-      6. Return {history_id, user_message, answer}.
+    This is the retrieval stage only: no LLM answer and no message persistence
+    yet. Both regular users and admins can call it. It searches the raw
+    ingestion collection (`chunks`) used by the admin upload/indexing flow.
     """
-    pass
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=422, detail="Le message est vide.")
+
+    top_k = max(1, min(int(payload.top_k or 3), 10))
+    started = time.perf_counter()
+    try:
+        result = get_retrieval_index().query_chunks(message, n_results=top_k)
+    except Exception as exc:
+        logger.exception("Retrieval failed for user %s", user.get("id"))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="La recherche documentaire est indisponible.",
+        ) from exc
+
+    ids = (result.get("ids") or [[]])[0] or []
+    documents = (result.get("documents") or [[]])[0] or []
+    metadatas = (result.get("metadatas") or [[]])[0] or []
+    distances = (result.get("distances") or [[]])[0] or []
+
+    results: list[RetrievedChunk] = []
+    for index, chunk_id in enumerate(ids):
+        distance = distances[index] if index < len(distances) else None
+        results.append(
+            RetrievedChunk(
+                id=str(chunk_id),
+                text=documents[index] if index < len(documents) else "",
+                metadata=metadatas[index] if index < len(metadatas) else {},
+                distance=distance,
+                score=(1.0 - distance)
+                if isinstance(distance, (int, float))
+                else None,
+            )
+        )
+
+    logger.info(
+        "retrieval user=%s top_k=%s results=%s duration=%.3fs",
+        user.get("id"),
+        top_k,
+        len(results),
+        time.perf_counter() - started,
+    )
+    return RetrievalResponse(message=message, top_k=top_k, results=results)
 
 
 # --------------------------------------------------------------------------- #

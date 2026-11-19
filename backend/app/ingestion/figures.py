@@ -161,6 +161,18 @@ def _render_png(page: fitz.Page, bbox: fitz.Rect, dpi: int) -> bytes:
     return pixmap.tobytes("png")
 
 
+def render_figure_crop(
+    pdf_path: str,
+    page_number: int,
+    bbox: tuple[float, float, float, float],
+    cfg: Settings = settings,
+) -> bytes:
+    """Public, in-memory figure crop renderer for callers outside a page loop."""
+    with fitz.open(pdf_path) as doc:
+        page = doc[page_number - 1]
+        return _render_png(page, fitz.Rect(bbox), cfg.figure_dpi)
+
+
 def extract_figures(
     pdf_path: str,
     pages: Union[int, Iterable[object], None],
