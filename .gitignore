@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Local data
+*.log
+pdf/*
+!pdf/.gitkeep
+
+# Local PostgreSQL data volume created by Docker
+bd/

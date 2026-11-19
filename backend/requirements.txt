@@ -1,0 +1,9 @@
+# FastAPI backend dependencies.
+# Install with: pip install -r backend/requirements.txt
+
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+psycopg[binary]>=3.2
+python-jose[cryptography]>=3.3
+pypdf>=5.0
