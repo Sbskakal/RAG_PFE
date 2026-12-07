@@ -22,6 +22,7 @@ import {
 } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import AdminShell from '../components/AdminShell'
+import WelcomeBanner from '../components/WelcomeBanner'
 import {
   Field,
   GhostButton,
@@ -39,6 +40,7 @@ import {
   STATUS_STYLES,
 } from '../constants'
 import { formatBytes } from '../utils/format'
+import heroImage from '../assets/hero-campus.jpg'
 
 const EMPTY_DOCUMENT = {
   name: '',
@@ -54,7 +56,7 @@ const EMPTY_DOCUMENT = {
 }
 
 export default function DocumentsPage({ onNavigate }) {
-  const { token, logout } = useAuth()
+  const { token, user, logout } = useAuth()
   const navigate = useNavigate()
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -413,12 +415,19 @@ export default function DocumentsPage({ onNavigate }) {
       <AdminShell
         view="documents"
         onNavigate={onNavigate}
-        title="Administration"
-        subtitle="Gestion des documents universitaires"
+        title="Documents"
+        subtitle="Corpus des mémoires et rapports"
         HeaderIcon={FileText}
-        searchPlaceholder="Rechercher un document, un auteur…"
-        query={query}
-        onQueryChange={setQuery}
+        hero={
+          <WelcomeBanner
+            name={user?.name || 'Mesned'}
+            imageUrl={heroImage}
+            subtitle="Gérez le corpus documentaire : ajoutez des PDF, suivez l'indexation et mettez à jour les métadonnées."
+            searchValue={query}
+            onSearchChange={setQuery}
+            searchPlaceholder="Rechercher un document, un auteur…"
+          />
+        }
         action={
           <PrimaryButton onClick={openCreate}>
             <FilePlus className="h-3.5 w-3.5" /> Ajouter un document

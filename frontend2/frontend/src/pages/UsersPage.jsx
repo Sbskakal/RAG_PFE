@@ -9,6 +9,7 @@ import {
 } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import AdminShell from '../components/AdminShell'
+import WelcomeBanner from '../components/WelcomeBanner'
 import {
   Avatar,
   Field,
@@ -22,6 +23,7 @@ import {
 } from '../components/ui'
 import { ROLE_LABELS, ROLE_STYLES } from '../constants'
 import { formatDateTime } from '../utils/format'
+import heroImage from '../assets/hero-campus.jpg'
 
 const EMPTY_USER = { name: '', email: '', password: '', role: 'user' }
 
@@ -136,12 +138,19 @@ export default function UsersPage({ onNavigate }) {
       <AdminShell
         view="users"
         onNavigate={onNavigate}
-        title="Administration"
-        subtitle="Gestion des utilisateurs et des mémoires"
+        title="Utilisateurs"
+        subtitle="Comptes étudiants et administrateurs"
         HeaderIcon={Users}
-        searchPlaceholder="Rechercher un nom ou un email…"
-        query={query}
-        onQueryChange={setQuery}
+        hero={
+          <WelcomeBanner
+            name={user?.name || 'Mesned'}
+            imageUrl={heroImage}
+            subtitle="Gérez les comptes, les rôles et les accès des étudiants et des administrateurs."
+            searchValue={query}
+            onSearchChange={setQuery}
+            searchPlaceholder="Rechercher un nom ou un email…"
+          />
+        }
         action={
           <PrimaryButton onClick={openCreate}>
             <UserPlus className="h-3.5 w-3.5" /> Ajouter un utilisateur

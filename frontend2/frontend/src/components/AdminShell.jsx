@@ -44,6 +44,7 @@ export default function AdminShell({
   loading = false,
   error,
   onCloseError,
+  hero,
   plain = false,
   sidebarOpen,
   onOpenSidebar,
@@ -134,11 +135,13 @@ export default function AdminShell({
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto max-w-6xl">
+            {hero && <div className="mb-4">{hero}</div>}
+
             {error && (
               <Banner message={error} onClose={onCloseError} className="mb-3" />
             )}
 
-            {searchPlaceholder && (
+            {searchPlaceholder && !hero && (
               <div className="flex items-center justify-between gap-3">
                 <label className="flex h-8 w-full max-w-xs items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20">
                   <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -152,6 +155,10 @@ export default function AdminShell({
                 </label>
                 {action}
               </div>
+            )}
+
+            {hero && action && (
+              <div className="flex items-center justify-end">{action}</div>
             )}
 
             {plain ? (
