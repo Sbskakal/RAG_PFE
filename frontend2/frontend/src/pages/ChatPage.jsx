@@ -14,6 +14,7 @@ import {
   Plus,
   Send,
   Trash2,
+  X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -91,7 +92,7 @@ function CitationCard({ citation }) {
   );
 }
 
-function SourceGrid({ results }) {
+function SourceGrid({ results, onSelect }) {
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
       {results.slice(0, 3).map((result, index) => {
@@ -103,7 +104,8 @@ function SourceGrid({ results }) {
         return (
           <div
             key={result.id || index}
-            className="rounded-lg bg-white p-2.5 ring-1 ring-slate-200 transition hover:ring-indigo-300"
+            onClick={() => onSelect?.(result)}
+            className="cursor-pointer rounded-lg bg-white p-2.5 ring-1 ring-slate-200 transition hover:ring-indigo-300"
             title={result.text}
           >
             <div className="flex items-start gap-2">
@@ -144,6 +146,7 @@ export default function ChatPage() {
   const [editingText, setEditingText] = useState("");
   const [renameTarget, setRenameTarget] = useState(null);
   const [renameValue, setRenameValue] = useState("");
+  const [selectedChunk, setSelectedChunk] = useState(null);
 
   const textareaRef = useRef(null);
   const bottomRef = useRef(null);
@@ -535,7 +538,7 @@ export default function ChatPage() {
 
           {!isHuman && <CitationCard citation={message.citation} />}
           {!isHuman && message.retrieval?.length > 0 && (
-            <SourceGrid results={message.retrieval} />
+            <SourceGrid results={message.retrieval} onSelect={setSelectedChunk} />
           )}
 
           <div
@@ -742,6 +745,44 @@ export default function ChatPage() {
           </div>
         </div>
       </main>
+
+      {/* Right panel for retrieved chunk detail */}
+      <div
+        className={`flex-shrink-0 overflow-y-auto border-l border-slate-200 bg-white transition-all duration-300 ease-out ${
+          selectedChunk ? 'w-80 opacity-100' : 'w-0 overflow-hidden opacity-0'
+        }`}
+      >
+        {selectedChunk && (
+          <div className="p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-900">Passage</h3>
+              <button
+                onClick={() => setSelectedChunk(null)}
+                aria-label="Fermer"
+                className="rounded p-0.5 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {selectedChunk.metadata?.title && (
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-800">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                <span className="truncate">{selectedChunk.metadata.title}</span>
+              </p>
+            )}
+            {selectedChunk.metadata?.page && (
+              <p className="mt-1 text-[10px] text-slate-500">
+                Page {selectedChunk.metadata.page}
+              </p>
+            )}
+
+            <div className="mt-3 rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-700 whitespace-pre-wrap break-words">
+              {selectedChunk.text}
+            </div>
+          </div>
+        )}
+      </div>
 
       {renameTarget && (
         <Modal
