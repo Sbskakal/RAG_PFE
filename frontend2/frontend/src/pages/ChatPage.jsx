@@ -5,6 +5,7 @@ import {
   FileText,
   GraduationCap,
   History,
+  LayoutDashboard,
   Lock,
   Menu,
   MessageSquare,
@@ -12,7 +13,6 @@ import {
   Pencil,
   Plus,
   Send,
-  Settings,
   Trash2,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -639,7 +639,7 @@ export default function ChatPage() {
             aria-disabled={!isAdmin}
             title={
               isAdmin
-                ? "Ouvrir le panneau d'administration"
+                ? "Ouvrir le tableau de bord"
                 : "Accès réservé aux administrateurs"
             }
             className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium transition ${
@@ -648,8 +648,8 @@ export default function ChatPage() {
                 : "cursor-not-allowed text-slate-400 opacity-70"
             }`}
           >
-            <Settings className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Paramètres</span>
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Tableau de bord</span>
             {!isAdmin && <Lock className="h-3 w-3" />}
           </button>
         </header>

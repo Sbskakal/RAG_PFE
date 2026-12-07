@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Avatar } from './ui'
 
 const C = {
   ink: '#1e1b4b',
@@ -78,6 +79,7 @@ const MoonIcon = () => (
  */
 export default function WelcomeBanner({
   name = 'Mesned',
+  role = 'Administrateur',
   imageUrl = '',
   subtitle = 'Explorez, posez vos questions et trouvez rapidement les informations dans les documents de l’Université.',
   searchPlaceholder = 'Rechercher dans les documents…',
@@ -86,9 +88,11 @@ export default function WelcomeBanner({
   onSearch,
   onThemeToggle,
   showSearch = true,
+  showIdentity = true,
 }) {
   const [internalSearch, setInternalSearch] = useState('')
   const value = searchValue !== undefined ? searchValue : internalSearch
+  const firstName = (name || '').trim().split(/\s+/)[0] || 'Mesned'
 
   function handleSearchChange(event) {
     const next = event.target.value
@@ -102,7 +106,7 @@ export default function WelcomeBanner({
 
   return (
     <div
-      className="relative overflow-hidden rounded-2xl px-5 py-6 sm:px-10 sm:py-8"
+      className="relative overflow-hidden px-5 pb-16 pt-16 sm:px-10 sm:pb-20 sm:pt-8"
       style={{
         minHeight: 170,
         fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif",
@@ -168,7 +172,7 @@ export default function WelcomeBanner({
       {/* Campus image: faded on the left, opaque on the right */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute right-0 top-0 h-full w-2/3 opacity-30 sm:w-[55%] sm:opacity-100"
+        className="pointer-events-none absolute right-0 top-0 h-full w-2/3 overflow-hidden opacity-30 sm:w-[55%] sm:opacity-100"
         style={{
           zIndex: 1,
           backgroundImage: imageUrl ? `url("${imageUrl}")` : 'none',
@@ -178,7 +182,48 @@ export default function WelcomeBanner({
           WebkitMaskImage: FADE_MASK,
           maskImage: FADE_MASK,
         }}
+      >
+        {/* Extra opacity gradient on the image's left edge */}
+        <div
+          className="absolute inset-y-0 left-0 w-1/2"
+          style={{
+            background:
+              'linear-gradient(to right, rgba(255,255,255,0.85), transparent)',
+          }}
+        />
+      </div>
+
+      {/* Bottom fade: linear gradient, softer edge */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-32 sm:h-44"
+        style={{
+          zIndex: 2,
+          background:
+              'linear-gradient(to top, #f8fafc, transparent)',
+        }}
       />
+
+      {/* User profile, top right */}
+      {showIdentity && (
+        <div
+          className="absolute right-4 top-3 flex items-center gap-2.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm ring-1 ring-white/70 backdrop-blur sm:right-10 sm:top-5"
+          style={{ zIndex: 4 }}
+        >
+          <Avatar name={name} className="h-8 w-8 text-xs" />
+          <div className="min-w-0 pr-1">
+            <p
+              className="max-w-[140px] truncate text-xs font-semibold"
+              style={{ color: C.ink }}
+            >
+              {name}
+            </p>
+            <p className="text-[10px]" style={{ color: C.muted }}>
+              {role}
+            </p>
+          </div>
+        </div>
+      )}
 
       {onThemeToggle && (
         <button
@@ -201,12 +246,12 @@ export default function WelcomeBanner({
       )}
 
       {/* Content */}
-      <div className="relative w-full sm:max-w-[52%]" style={{ zIndex: 2 }}>
+      <div className="relative w-full sm:max-w-[52%]" style={{ zIndex: 3 }}>
         <h1
           className="font-bold leading-tight"
           style={{ margin: '0 0 8px', fontSize: 28, color: C.ink }}
         >
-          Bonjour {name} <span className="inline-block">👋</span>
+          Bonjour {firstName} <span className="inline-block">👋</span>
         </h1>
 
         <p
