@@ -8,13 +8,11 @@ python-dotenv>=1.0
 
 # Ingestion / retrieval
 PyMuPDF>=1.24
-chromadb>=1.0
 sentence-transformers>=3.0
 
 # LangGraph ingestion (app/rag/graph.py)
 langchain>=1.3
 langchain-openai>=1.3
-langchain-chroma>=1.1
 langchain-community>=0.4
 langchain-text-splitters>=1.1
 langgraph>=1.2

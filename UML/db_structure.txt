@@ -1,7 +1,7 @@
 ================================================================================
  RAG UNIVERSITY — POSTGRESQL DATABASE STRUCTURE
  Database : rag_db
- Container: my-postgres (postgres:18)
+ Container: my-postgres (pgvector/pgvector:pg18)
  Dump date: 2026-11-26
 ================================================================================
 
@@ -14,6 +14,7 @@ TABLE OVERVIEW
  messages    |   10 | Turns inside a conversation (human / ai)
  citation    |    4 | Sources attached to an AI message
  documents   |    7 | Research papers + PDF file metadata + ingestion state
+ chunks      |  401 | Text chunks + 384-dim embeddings (pgvector, HNSW cosine)
 
 
 ENUM TYPES
@@ -141,6 +142,28 @@ ENUM TYPES
 
 
 ================================================================================
+ 6. CHUNKS (pgvector)
+================================================================================
+ Column      | Type      | Nullable | Default
+-------------+-----------+----------+----------------------------------------
+ id          | text      | NO       | — ("<document_id>:c:<n>")
+ document_id | integer   | NO       | —
+ page        | integer   | NO       | 0 (1-based page for citations)
+ content     | text      | NO       | — (chunk text)
+ sha256      | text      | NO       | '' (source PDF hash, for duplicates)
+ embedding   | vector(384) | NO     | — (sentence-transformers MiniLM-L12-v2)
+
+ PK        : chunks_pkey (id)
+ INDEX     : idx_chunks_document (document_id)
+ INDEX     : idx_chunks_sha256 (sha256)
+ INDEX     : idx_chunks_embedding — HNSW, vector_cosine_ops
+ FK        : chunks_document_id_fkey — document_id -> documents(id) ON DELETE CASCADE
+
+ Retrieval joins `documents`, so title/author/filiere/encadrant metadata is
+ always current. Search: ORDER BY embedding <=> query LIMIT k (cosine distance).
+
+
+================================================================================
  RELATIONSHIPS (ER)
 ================================================================================
 
@@ -152,6 +175,7 @@ ENUM TYPES
                            their documents kept with uploaded_by = NULL.
  - Deleting a HISTORY    -> its messages deleted (CASCADE).
  - Deleting a DOCUMENT   -> citations kept with document_id = NULL;
+                           its chunks are deleted (CASCADE);
                            the PDF file is removed by the backend.
  - Deleting a CITATION   -> message kept with meta_data = NULL.
 
@@ -163,9 +187,9 @@ ENUM TYPES
       C:\Users\Nitro5\Desktop\project\pdf\<sha256>.pdf
     PostgreSQL `documents` only stores their metadata.
 
- 2. Chunks and embeddings are NOT in PostgreSQL. They are stored in Chroma at:
-      C:\Users\Nitro5\Desktop\project\backend\data\chroma\chroma.sqlite3
-    Collection name: chunks (cosine distance).
+ 2. Chunks and embeddings ARE stored in PostgreSQL, in the `chunks` table
+    (pgvector `vector(384)` column, HNSW cosine index). Metadata shown in
+    citations is read from `documents` at query time.
 
  3. `history` and `messages` are seeded but the current POST /chat does not
     persist exchanges; the frontend still uses localStorage mock histories.
@@ -175,6 +199,7 @@ ENUM TYPES
       database/03_seed.sql          example rows
       database/09_ingestion.sql     keywords, status_detail, validated
       database/10_metadata_mode.sql metadata_mode column
+      database/11_pgvector.sql      chunks table + HNSW cosine index
 
 ================================================================================
  END OF FILE

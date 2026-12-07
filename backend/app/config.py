@@ -39,7 +39,6 @@ class Settings:
 
     pdf_dir: Path
     data_dir: Path
-    chroma_dir: Path
     max_upload_mb: int
 
     embedding_provider: str
@@ -79,7 +78,6 @@ class Settings:
             ),
             pdf_dir=Path(_env("PDF_DIR", str(PROJECT_DIR / "pdf"))).resolve(),
             data_dir=data_dir,
-            chroma_dir=Path(_env("CHROMA_DIR", str(data_dir / "chroma"))).resolve(),
             max_upload_mb=_env_int("MAX_UPLOAD_MB", 50),
             embedding_provider=_env("EMBEDDING_PROVIDER", "sentence").lower(),
             embedding_model=_env(
@@ -97,7 +95,6 @@ class Settings:
     def ensure_directories(self) -> None:
         self.pdf_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.chroma_dir.mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings.from_env()

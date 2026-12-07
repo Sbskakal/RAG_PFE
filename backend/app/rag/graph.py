@@ -1,4 +1,4 @@
-"""LangGraph ingestion: PDF -> chunks -> Chroma.
+"""LangGraph ingestion: PDF -> chunks -> pgvector.
 
 The graph only knows how to turn a PDF path into indexed chunks. PostgreSQL
 statuses, metadata updates and reindex cleanup live in
@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 from typing import TypedDict
 
-from langchain_chroma import Chroma
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -46,7 +45,6 @@ class IngestState(TypedDict, total=False):
     duplicate: bool
     pages: list
     metadata: dict
-    document_metadata: dict
     # "auto" lets the LLM propose metadata; "manual" keeps the admin values and
     # never calls the LLM.
     metadata_mode: str
@@ -54,31 +52,19 @@ class IngestState(TypedDict, total=False):
     n_chunks: int
 
 
-def build_graph(
-    metadata_chain,
-    embeddings,
-    persist_directory=None,
-    chroma_client=None,
-    collection_name: str = "chunks",
-):
-    """Compile the ingestion graph and return ``(graph, chroma_store)``.
+def build_graph(metadata_chain, store):
+    """Compile the ingestion graph.
 
     ``metadata_chain`` is a Runnable returning a metadata dict (for example a
-    chat model with structured output). ``embeddings`` is a LangChain
-    ``Embeddings`` implementation.
+    chat model with structured output). ``store`` is a chunk index exposing
+    ``has_sha256``, ``delete_document`` and ``add_chunks`` (see
+    ``app.rag.store.PgVectorIndex``); tests can inject an in-memory fake.
     """
-    store = Chroma(
-        collection_name=collection_name,
-        embedding_function=embeddings,
-        persist_directory=persist_directory,
-        client=chroma_client,
-    )
 
     def hash_file(state: IngestState):
         with open(state["path"], "rb") as handle:
             sha = hashlib.sha256(handle.read()).hexdigest()
-        already = store.get(where={"sha256": sha}, limit=1)["ids"]
-        return {"sha256": sha, "duplicate": bool(already)}
+        return {"sha256": sha, "duplicate": store.has_sha256(sha)}
 
     def load_text(state: IngestState):
         # One Document per page, with the page number in metadata.
@@ -137,51 +123,26 @@ def build_graph(
     def split(state: IngestState):
         splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
         chunks = splitter.split_documents(state["pages"])
-        # Admin-entered metadata is the fallback when the LLM proposes nothing.
-        proposal = {
-            key: value
-            for key, value in (state.get("metadata") or {}).items()
-            if value not in (None, "", [], {})
-        }
-        meta = {**(state.get("document_metadata") or {}), **proposal}
-        flat = {
-            key: (", ".join(value) if isinstance(value, list) else value)
-            for key, value in meta.items()
-            if value is not None
-        }
         for chunk in chunks:
-            # Chroma only accepts scalar metadata values.
-            chunk.metadata = {
-                **{
-                    key: value
-                    for key, value in chunk.metadata.items()
-                    if isinstance(value, (str, int, float, bool))
-                },
-                **flat,
-                "document_id": state["document_id"],
-                "sha256": state["sha256"],
-                "page": chunk.metadata.get("page", 0) + 1,
-            }
+            # Page numbers are 1-based for citations.
+            chunk.metadata = {"page": chunk.metadata.get("page", 0) + 1}
         return {"chunks": chunks}
 
     def index(state: IngestState):
         chunks = state.get("chunks") or []
         if not chunks:
-            # No extractable text (un-OCR'd scan, empty PDF...).
+            # No extractable text (un-OCR'd scan, empty PDF...). Drop stale
+            # vectors left by a previous ingestion of the same document.
+            store.delete_document(state["document_id"])
             return {"n_chunks": 0}
 
         ids = [f"{state['document_id']}:c:{i}" for i in range(len(chunks))]
-        # Reindexing can produce fewer chunks: remove the old vectors first.
-        old = store.get(where={"document_id": state["document_id"]})["ids"]
-        if old:
-            store.delete(ids=old)
-        try:
-            store.add_documents(chunks, ids=ids)
-        except Exception:
-            new = store.get(where={"document_id": state["document_id"]})["ids"]
-            if new:
-                store.delete(ids=new)
-            raise
+        store.add_chunks(
+            chunks,
+            ids=ids,
+            document_id=state["document_id"],
+            sha256=state["sha256"],
+        )
         return {"n_chunks": len(ids)}
 
     def after_hash(state: IngestState):
@@ -214,4 +175,4 @@ def build_graph(
     graph.add_edge("split", "index")
     graph.add_edge("index", END)
 
-    return graph.compile(), store
+    return graph.compile()

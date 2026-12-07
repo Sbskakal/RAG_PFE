@@ -188,8 +188,8 @@ DOCUMENT MODAL — CREATE
 DOCUMENT MODAL — EDIT
   - Always shows metadata fields + Statut select (waiting/running/indexed/error).
   - Optional "Remplacer le fichier PDF" input; current filename shown.
-  - Saving metadata on an already-indexed document also syncs the Chroma
-    metadata (syncDocumentMetadata).
+  - Saving metadata on an already-indexed document updates the `documents`
+    row; retrieval reads that row at query time, so no chunk sync is needed.
   - Replacing the PDF triggers a full reindex.
 
 INGESTION TRACKING

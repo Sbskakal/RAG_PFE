@@ -1,4 +1,4 @@
-"""Document storage and lifecycle: PDF files, rows and Chroma vectors."""
+"""Document storage and lifecycle: PDF files, rows and vector chunks."""
 
 from __future__ import annotations
 
@@ -259,7 +259,11 @@ def update_document_metadata(
     fields: dict[str, Any],
     cfg: Settings = settings,
 ) -> dict:
-    """Update the document row and propagate metadata to its Chroma chunks."""
+    """Update the document row.
+
+    Retrieval reads metadata from ``documents`` at query time, so there is no
+    copy stored on the chunks to keep in sync.
+    """
     allowed = {
         "name",
         "author",
@@ -281,8 +285,4 @@ def update_document_metadata(
     if document is None:
         raise IngestionError(f"Document #{document_id} not found.")
 
-    chroma_fields = dict(cleaned)
-    if "name" in chroma_fields:
-        chroma_fields["title"] = chroma_fields.pop("name")
-    get_retrieval_index(cfg).update_metadata(document_id, chroma_fields)
     return document

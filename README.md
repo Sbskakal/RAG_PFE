@@ -5,7 +5,7 @@ university's research papers.
 
 | Part | Status |
 | --- | --- |
-| **Database** | `rag_db` created inside the running `my-postgres` container (postgres:18), schema + example rows |
+| **Database** | `rag_db` inside the running `my-postgres` container (`pgvector/pgvector:pg18`), schema + example rows + pgvector chunk index |
 | **Backend** | FastAPI in `backend/main.py` — JWT auth, admin users CRUD, documents CRUD, PDF upload/ingestion, retrieval + answer generation (`POST /chat`), and persistent chat histories/messages |
 | **Frontend** | New interface in `frontend2/frontend/` (indigo/slate Tailwind UI, campus-photo login, full admin console) and the original app in `frontend/` — both connected to the real backend |
 
@@ -31,15 +31,15 @@ backend/
       documents.py     PDF storage, registration, metadata, delete
       ingestion.py     LangGraph runner, statuses, reindex
     rag/
-      graph.py         LangGraph ingestion (PDF -> chunks -> Chroma)
+      graph.py         LangGraph ingestion (PDF -> chunks -> pgvector)
       llm.py           DeepSeek chat provider + LangChain model
       embeddings.py    sentence-transformers provider
-      store.py         Chroma collection + cached retrieval index
+      store.py         pgvector chunks table + cached retrieval index
       metadata.py      metadata validation/merge helpers
       validation.py    magic-byte PDF validation
       chat.py          RAG prompt construction and answer generation
-  tests/               pytest suite (graph, prompts, validation, metadata)
-  data/                Chroma runtime data (git-ignored)
+  tests/               pytest suite (graph, prompts, validation, metadata, store)
+  data/                backend runtime data (git-ignored)
 database/
   01_create_database.sql
   02_schema.sql      final schema (users, documents, history, citation, messages)
@@ -51,6 +51,8 @@ database/
   08_move_pdfs_to_disk.py     one-time migration of old DB-stored PDFs to ./pdf
   09_ingestion.sql            keywords, status_detail, validated columns
   10_metadata_mode.sql        auto/manual metadata filling mode on documents
+  11_pgvector.sql             `chunks` table + HNSW cosine index (pgvector)
+  12_migrate_chroma_to_pgvector.py  one-time copy of old Chroma vectors
 pdf/                  uploaded PDFs, named pdf/<sha256>.pdf
 frontend/
   src/
@@ -73,7 +75,16 @@ bd/                  local PostgreSQL data volume for the Docker container
 ## Database
 
 The container is already running and its data lives in `./bd`. PDFs live in
-`./pdf` (`C:\Users\Nitro5\Desktop\project\pdf`), **not** in PostgreSQL.
+`./pdf` (`C:\Users\Nitro5\Desktop\project\pdf`), **not** in PostgreSQL. The
+container must use the `pgvector/pgvector:pg18` image (same PostgreSQL 18 data
+directory as the official image):
+
+```bash
+docker run -d --name my-postgres \
+  -e POSTGRES_PASSWORD=123 -p 5432:5432 \
+  -v "C:\Users\Nitro5\Desktop\project\bd:/var/lib/postgresql" \
+  pgvector/pgvector:pg18
+```
 
 ```bash
 # If the container is stopped:
@@ -83,6 +94,8 @@ docker start my-postgres
 docker exec -i my-postgres psql -U postgres -v ON_ERROR_STOP=1 < database/01_create_database.sql
 docker exec -i my-postgres psql -U postgres -d rag_db -v ON_ERROR_STOP=1 < database/02_schema.sql
 docker exec -i my-postgres psql -U postgres -d rag_db -v ON_ERROR_STOP=1 < database/03_seed.sql
+# Vector storage (requires the pgvector image below).
+docker exec -i my-postgres psql -U postgres -d rag_db -v ON_ERROR_STOP=1 < database/11_pgvector.sql
 
 # Existing database from the old "PDF inside PostgreSQL" architecture:
 # moves any document_files rows to ./pdf, updates documents, drops the table.
@@ -193,8 +206,10 @@ uvicorn backend.main:app --reload --port 8000
 
 The API runs the **LangGraph ingestion graph** in `backend/app/rag/graph.py`;
 `backend/app/services/ingestion.py` wraps it and handles PostgreSQL statuses,
-metadata, Chroma cleanup and reindex. It uses the same `chunks` collection and
-embedding model as `/chat`, so retrieval works without a second index.
+metadata, vector cleanup and reindex. It writes to the same `chunks` table and
+embedding model used by `/chat`, so retrieval needs no second index. Chunk
+metadata (title, author, filière, encadrant) is read from `documents` at query
+time, so admin edits are reflected immediately.
 
 - Upload flow: `POST /add` stores the PDF + row, then the frontend calls
   `POST /documents/{id}/reindex`, which runs the graph as a background task.
@@ -215,7 +230,6 @@ embedding model as `/chat`, so retrieval works without a second index.
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` |
 | `PDF_DIR` | `<project>/pdf` |
 | `DATA_DIR` | `backend/data` |
-| `CHROMA_DIR` | `<DATA_DIR>/chroma` |
 | `MAX_UPLOAD_MB` | `50` |
 | `EMBEDDING_PROVIDER` | `sentence` (`fake` for offline runs) |
 | `EMBEDDING_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
@@ -230,12 +244,12 @@ embedding model as `/chat`, so retrieval works without a second index.
    and SHA-256, then stores `pdf/<sha256>.pdf` and the `documents` row.
 2. `POST /documents/{id}/reindex` runs the LangGraph graph in a background task:
    hash → load text (RapidOCR fallback for scans) → metadata proposal → split →
-   embed → Chroma.
+   embed → insert into `chunks` (pgvector).
 3. The runner updates `documents.status` (`waiting` → `running` →
-   `indexed`/`error`) and merges metadata into the row and every chunk.
-4. Reindexing deletes the document's previous vectors first
-   (`{document_id}:c:{n}` ids); deleting a document removes its vectors, row and
-   PDF.
+   `indexed`/`error`) and merges metadata into the row. Retrieval joins
+   `documents`, so chunk metadata never drifts.
+4. Reindexing replaces the document's vectors (`{document_id}:c:{n}` ids);
+   deleting a document cascades to its vectors and also removes the row and PDF.
 
 FastAPI ingestion routes are mounted under `/documents` with admin auth.
 

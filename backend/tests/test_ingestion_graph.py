@@ -1,6 +1,10 @@
+"""Graph tests use an in-memory chunk store, so they need no database.
+
+The real pgvector store is exercised by ``tests/test_pgvector_store.py``.
+"""
+
 import fitz  # PyMuPDF, used only to build test PDFs
 from PIL import Image, ImageDraw, ImageFont
-from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.runnables import RunnableLambda
 
 from app.rag.graph import build_graph
@@ -14,6 +18,45 @@ FAKE_META = {
     "keywords": ["vision", "yolo"],
 }
 calls = {"meta": 0}
+
+
+class MemoryChunkStore:
+    """Minimal duck-typed store matching ``PgVectorIndex``'s graph contract."""
+
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+
+    def has_sha256(self, digest):
+        return any(row["sha256"] == digest for row in self.rows.values())
+
+    def delete_document(self, document_id):
+        stale = [
+            key
+            for key, row in self.rows.items()
+            if row["document_id"] == int(document_id)
+        ]
+        for key in stale:
+            del self.rows[key]
+        return len(stale)
+
+    def add_chunks(self, chunks, *, ids, document_id, sha256):
+        self.delete_document(document_id)
+        for chunk, chunk_id in zip(chunks, ids):
+            self.rows[chunk_id] = {
+                "id": chunk_id,
+                "document_id": int(document_id),
+                "page": int((chunk.metadata or {}).get("page") or 0),
+                "content": chunk.page_content,
+                "sha256": sha256,
+            }
+        return len(chunks)
+
+    def for_document(self, document_id):
+        return [
+            row
+            for row in self.rows.values()
+            if row["document_id"] == int(document_id)
+        ]
 
 
 def fake_metadata_chain():
@@ -53,12 +96,9 @@ def make_scanned_pdf(path):
     doc.save(path)
 
 
-def new_graph(name):
-    return build_graph(
-        fake_metadata_chain(),
-        DeterministicFakeEmbedding(size=64),
-        collection_name=name,
-    )
+def new_graph():
+    store = MemoryChunkStore()
+    return build_graph(fake_metadata_chain(), store), store
 
 
 def run(graph, path, doc_id):
@@ -68,82 +108,67 @@ def run(graph, path, doc_id):
     )
 
 
-def test_native_pdf_is_indexed_with_metadata(tmp_path):
+def test_native_pdf_is_indexed(tmp_path):
     p = str(tmp_path / "native.pdf")
     make_native_pdf(p)
-    graph, store = new_graph("t_native")
+    graph, store = new_graph()
     out = run(graph, p, 1)
     assert out["n_chunks"] > 0 and not out["duplicate"]
-    got = store.get(where={"document_id": 1})
-    assert len(got["ids"]) == out["n_chunks"]
-    m = got["metadatas"][0]
-    assert m["encadrant"] == "Pr. Hosni" and m["keywords"] == "vision, yolo"
-    assert m["page"] >= 1 and m["document_id"] == 1
-    assert got["ids"][0].startswith("1:c:")
+    rows = store.for_document(1)
+    assert len(rows) == out["n_chunks"]
+    assert rows[0]["page"] >= 1
+    assert rows[0]["id"].startswith("1:c:")
 
 
-def test_manual_mode_never_calls_llm_and_keeps_admin_metadata(tmp_path):
+def test_manual_mode_never_calls_llm(tmp_path):
     p = str(tmp_path / "native.pdf")
     make_native_pdf(p)
     calls["meta"] = 0
-    graph, store = new_graph("t_manual")
+    graph, store = new_graph()
     out = graph.invoke(
         {
             "path": p,
             "document_id": 9,
             "metadata_mode": "manual",
-            "document_metadata": {
-                "title": "Titre manuel",
-                "author": "Auteur manuel",
-                "encadrant": "Encadrant manuel",
-                "filiere": "GIP",
-                "year": 2021,
-                "company": "",
-                "keywords": "cle, main",
-            },
         },
         config={"configurable": {"thread_id": "9"}},
     )
 
     assert calls["meta"] == 0
     assert out["n_chunks"] > 0
-    metadata = store.get(where={"document_id": 9})["metadatas"][0]
-    assert metadata["title"] == "Titre manuel"
-    assert metadata["author"] == "Auteur manuel"
-    assert metadata["encadrant"] == "Encadrant manuel"
-    assert metadata["keywords"] == "cle, main"
-    assert metadata["year"] == 2021
+    assert not out.get("metadata")
+    assert len(store.for_document(9)) == out["n_chunks"]
 
 
 def test_duplicate_stops_early(tmp_path):
     p = str(tmp_path / "native.pdf")
     make_native_pdf(p)
-    graph, store = new_graph("t_dup")
+    graph, store = new_graph()
     run(graph, p, 1)
-    n_before = len(store.get()["ids"])
+    n_before = len(store.rows)
     calls["meta"] = 0
     out = run(graph, p, 2)
     assert out["duplicate"] is True and "n_chunks" not in out
     assert calls["meta"] == 0
-    assert len(store.get()["ids"]) == n_before
+    assert len(store.rows) == n_before
 
 
 def test_reingestion_gives_same_ids(tmp_path):
     p = str(tmp_path / "native.pdf")
     make_native_pdf(p)
-    graph, store = new_graph("t_idem")
+    graph, store = new_graph()
     run(graph, p, 1)
-    ids_first = sorted(store.get(where={"document_id": 1})["ids"])
-    store.delete(ids=ids_first)
+    ids_first = sorted(row["id"] for row in store.for_document(1))
+    store.delete_document(1)
     run(graph, p, 1)
-    ids_second = sorted(store.get(where={"document_id": 1})["ids"])
+    ids_second = sorted(row["id"] for row in store.for_document(1))
     assert ids_first == ids_second and len(ids_first) > 0
 
 
 def test_scanned_pdf_goes_through_real_ocr(tmp_path):
     p = str(tmp_path / "scan.pdf")
     make_scanned_pdf(p)
-    graph, store = new_graph("t_scan")
+    graph, store = new_graph()
     visited = []
     for ev in graph.stream(
         {"path": p, "document_id": 3},
@@ -152,11 +177,11 @@ def test_scanned_pdf_goes_through_real_ocr(tmp_path):
     ):
         visited += list(ev.keys())
     assert "load_ocr" in visited
-    text = " ".join(store.get(where={"document_id": 3})["documents"]).lower()
+    text = " ".join(row["content"] for row in store.for_document(3)).lower()
     assert "pfe" in text or "rapport" in text
 
 
 def test_graph_diagram():
-    graph, _ = new_graph("t_diag")
+    graph, _ = new_graph()
     mermaid = graph.get_graph().draw_mermaid()
     assert "load_ocr" in mermaid and "hash_file" in mermaid

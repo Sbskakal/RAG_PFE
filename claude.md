@@ -64,7 +64,7 @@ docker rm -f my-postgres
 docker run -d `  --name my-postgres`
 -e POSTGRES_PASSWORD=123 `  -p 5432:5432`
 -v "C:\Users\Nitro5\Desktop\project\bd:/var/lib/postgresql" `
-postgres:18
+pgvector/pgvector:pg18
 docker exec -it my-postgres psql -U postgres
 then fill it with examples
 

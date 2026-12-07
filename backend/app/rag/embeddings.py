@@ -1,8 +1,9 @@
 """Embedding providers used by the RAG ingestion and retrieval paths.
 
-The pipeline never creates vectors implicitly: every Chroma call receives
-explicit embeddings produced by one of the providers below. The providers stay
-behind a tiny protocol so tests can run with a deterministic fake.
+The pipeline never creates vectors implicitly: every pgvector write and query
+receives explicit embeddings produced by one of the providers below. The
+providers stay behind a tiny protocol so tests can run with a deterministic
+fake.
 """
 
 from __future__ import annotations

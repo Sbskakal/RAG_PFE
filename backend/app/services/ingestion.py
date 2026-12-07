@@ -1,4 +1,4 @@
-"""Run the LangGraph ingestion and keep PostgreSQL/Chroma in sync."""
+"""Run the LangGraph ingestion and keep PostgreSQL/vector rows in sync."""
 
 from __future__ import annotations
 
@@ -8,22 +8,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from langchain_core.embeddings import Embeddings
 from langchain_core.runnables import RunnableLambda
 
 from ..config import Settings, settings
 from ..db import connection, get_document, set_status, update_document
-from ..rag.embeddings import EmbeddingProvider
 from ..rag.graph import METADATA_SCHEMA, build_graph
 from ..rag.llm import get_langchain_chat_model
 from ..rag.metadata import FILIERES, finalize, merge_existing
-from ..rag.store import CHUNK_COLLECTION, ChromaIndex, get_retrieval_index
+from ..rag.store import PgVectorIndex, get_retrieval_index
 from .documents import IngestionError, resolve_document_pdf
 
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
-_components: Optional[tuple[Any, ChromaIndex]] = None
+_components: Optional[tuple[Any, PgVectorIndex]] = None
 
 
 @dataclass
@@ -38,19 +36,6 @@ class IngestResult:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-class _ProviderEmbeddings(Embeddings):
-    """Expose the existing embedding provider through LangChain's interface."""
-
-    def __init__(self, provider: EmbeddingProvider) -> None:
-        self.provider = provider
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self.provider.encode(list(texts))
-
-    def embed_query(self, text: str) -> list[float]:
-        return self.provider.encode([text])[0]
 
 
 def _metadata_chain(cfg: Settings):
@@ -90,21 +75,19 @@ def _metadata_chain(cfg: Settings):
 
 def get_ingest_components(
     cfg: Settings = settings,
-) -> tuple[Any, ChromaIndex]:
-    """Return the cached ``(graph, chroma_index)`` pair."""
+) -> tuple[Any, PgVectorIndex]:
+    """Return the cached ``(graph, vector_index)`` pair."""
     global _components
     if _components is None:
         with _lock:
             if _components is None:
                 cfg.ensure_directories()
-                # Share the retrieval index: same Chroma client, same collection
-                # (cosine space) and same embedding model as POST /chat.
+                # Share the retrieval index with POST /chat: same table and
+                # embedding model.
                 index = get_retrieval_index(cfg)
-                graph, _ = build_graph(
+                graph = build_graph(
                     metadata_chain=_metadata_chain(cfg),
-                    embeddings=_ProviderEmbeddings(index.embeddings),
-                    chroma_client=index.client,
-                    collection_name=CHUNK_COLLECTION,
+                    store=index,
                 )
                 _components = (graph, index)
     return _components
@@ -149,26 +132,12 @@ def _metadata_fields(
     return fields
 
 
-def _chroma_metadata(document: dict, fields: dict) -> dict:
-    """Metadata copied onto every chunk, so citations can be built from Chroma."""
-    merged = {**document, **fields}
-    return {
-        "title": merged.get("name") or "",
-        "author": merged.get("author") or "",
-        "year": merged.get("year"),
-        "filiere": merged.get("filiere") or "",
-        "encadrant": merged.get("encadrant") or "",
-        "company": merged.get("company") or "",
-        "keywords": merged.get("keywords") or "",
-    }
-
-
 def process_document(
     document_id: int,
     cfg: Settings = settings,
     *,
     graph: Any = None,
-    index: Optional[ChromaIndex] = None,
+    index: Optional[PgVectorIndex] = None,
 ) -> IngestResult:
     """Ingest one document with the LangGraph pipeline and update its status."""
     stage = "fetch"
@@ -199,8 +168,6 @@ def process_document(
                 "path": str(pdf_path),
                 "document_id": document_id,
                 "metadata_mode": metadata_mode,
-                # Fallback metadata known before the LLM proposal (admin input).
-                "document_metadata": _chroma_metadata(document, {}),
             },
             config={"configurable": {"thread_id": f"document-{document_id}"}},
         )
