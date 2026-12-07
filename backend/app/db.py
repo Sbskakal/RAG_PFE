@@ -22,6 +22,7 @@ DOCUMENT_FIELDS = {
     "status_detail",
     "keywords",
     "validated",
+    "metadata_mode",
     "file_path",
     "file_name",
     "file_size",

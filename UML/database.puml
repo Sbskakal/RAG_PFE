@@ -1,0 +1,143 @@
+@startuml RAG_University_DB
+!theme plain
+hide circle
+skinparam linetype ortho
+skinparam roundcorner 5
+skinparam shadowing false
+
+skinparam entity {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  HeaderBackgroundColor #1E293B
+  FontColor #0F172A
+  AttributeFontSize 12
+}
+
+skinparam enum {
+  BackgroundColor #FEF9C3
+  BorderColor #CA8A04
+}
+
+title Modèle Physique de Données (MPD) — RAG University (PostgreSQL 18 : rag_db)
+
+' ==========================================
+' TYPES ÉNUMÉRÉS (ENUMS)
+' ==========================================
+enum document_status <<ENUM>> {
+  waiting
+  running
+  indexed
+  error
+}
+
+enum filiere_enum <<ENUM>> {
+  IATD
+  GED
+  CIVIL
+  GEE
+  GIP
+  GI-ILSI
+  GME
+  GMP
+  GMS
+  GM-CISM
+}
+
+' ==========================================
+' TABLES DE LA BASE DE DONNÉES
+' ==========================================
+entity "users" as users {
+  * **id** : integer <<PK, AUTO>>
+  --
+  * name : text
+  * role : text = 'user' <<CHECK: 'admin', 'user'>>
+  * email : text <<UK>>
+  * password : text <<bcrypt>>
+  * created_at : timestamptz = now()
+}
+
+entity "history" as history {
+  * **id** : integer <<PK, AUTO>>
+  --
+  * titre : text
+  * creation_date : timestamptz = now()
+  * **user_id** : integer <<FK, IDX>>
+}
+
+entity "messages" as messages {
+  * **id** : integer <<PK, AUTO>>
+  --
+  * **id_history** : integer <<FK, IDX>>
+  * date_creation : timestamptz = now() <<IDX>>
+  * message : text
+  * sender : text <<CHECK: 'human', 'ai'>>
+    **meta_data** : integer <<FK, NULL>>
+}
+
+entity "citation" as citation {
+  * **id** : integer <<PK, AUTO>>
+  --
+    **document_id** : integer <<FK, IDX, NULL>>
+  * document1 : text
+    filiere : filiere_enum <<NULL>>
+    encadrant : text <<NULL>>
+    page : integer <<NULL>>
+}
+
+entity "documents" as documents {
+  * **id** : integer <<PK, AUTO>>
+  --
+  * name : text
+  * filiere : filiere_enum <<IDX>>
+  * encadrant : text <<IDX>>
+    **uploaded_by** : integer <<FK, NULL>>
+  * author : text
+  * year : integer
+    company : text <<NULL>>
+  * status : document_status = 'waiting'
+    file_path : text <<NULL>>
+    file_name : text <<NULL>>
+    file_size : bigint <<NULL, CHECK <= 50 Mo>>
+    sha256 : text <<UK, NULL>>
+  * uploaded_at : timestamptz = now()
+    keywords : text <<NULL>>
+  * status_detail : jsonb = '{}'
+  * validated : boolean = false
+  * metadata_mode : text = 'auto' <<CHECK: 'auto', 'manual'>>
+}
+
+' ==========================================
+' RELATIONS & CARDINALITÉS
+' ==========================================
+users ||--o{ history : "possède\n(ON DELETE CASCADE)"
+users |o--o{ documents : "téléverse (uploaded_by)\n(ON DELETE SET NULL)"
+history ||--o{ messages : "contient\n(ON DELETE CASCADE)"
+citation |o--o{ messages : "référencée dans (meta_data)\n(ON DELETE SET NULL)"
+documents |o--o{ citation : "source de\n(ON DELETE SET NULL)"
+
+' Liens visuels vers les Enums
+documents ..> document_status : utilise
+documents ..> filiere_enum : utilise
+citation ..> filiere_enum : utilise
+
+' ==========================================
+' NOTES ARCHITECTURALES & RÈGLES MÉTIER
+' ==========================================
+note bottom of documents
+  **Stockage Externe & Détails :**
+  • **Fichiers PDF :** Stockés sur disque (`pdf/<sha256>.pdf`), 
+    seules les métadonnées sont dans PostgreSQL.
+  • **Vecteurs & Chunks :** Stockés dans **ChromaDB** 
+    (`chroma.sqlite3`, collection `chunks`, distance cosinus).
+  • **status_detail (JSONB) :** Contient l'étape d'ingestion 
+    (`stage`, `pages`, `chunks`, `error`).
+end note
+
+note right of messages
+  **Règles de conversation :**
+  • Alternance stricte : `human` -> `ai` -> `human`.
+  • Modifier un message `human` supprime tous les 
+    messages suivants de la même conversation.
+end note
+
+@enduml

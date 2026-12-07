@@ -805,6 +805,23 @@ a:focus-visible {
   color: var(--danger);
 }
 
+.status-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+
 /* --------------------------------------------------------------------------
    Chat
    -------------------------------------------------------------------------- */
@@ -1139,6 +1156,64 @@ a:focus-visible {
 .citation-meta {
   font-size: 11px;
   color: rgba(213, 255, 246, 0.55);
+}
+
+/* Retrieved passages (top-k) */
+.retrieval-results {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.retrieval-card {
+  padding: 10px 12px;
+  border: 1px solid rgba(124, 140, 255, 0.22);
+  border-radius: 12px;
+  background: rgba(124, 140, 255, 0.07);
+}
+
+.retrieval-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.retrieval-page {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.retrieval-title {
+  margin-top: 3px;
+  color: #dfe3ff;
+  font-size: 12.8px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.retrieval-snippet {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.retrieval-meta {
+  margin-top: 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
 }
 
 .message-bubble.typing {
@@ -1556,6 +1631,71 @@ a:focus-visible {
   background: rgba(255, 255, 255, 0.022);
 }
 
+/* Document table: fixed columns keep title/author readable. */
+.data-table.documents-table {
+  table-layout: fixed;
+  min-width: 900px;
+}
+
+.documents-table th,
+.documents-table td {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.documents-table th:nth-child(1),
+.documents-table td:nth-child(1) {
+  width: 30%;
+}
+
+.documents-table th:nth-child(2),
+.documents-table td:nth-child(2) {
+  width: 15%;
+}
+
+.documents-table th:nth-child(3),
+.documents-table td:nth-child(3) {
+  width: 8%;
+}
+
+.documents-table th:nth-child(4),
+.documents-table td:nth-child(4) {
+  width: 14%;
+}
+
+.documents-table th:nth-child(5),
+.documents-table td:nth-child(5) {
+  width: 6%;
+}
+
+.documents-table th:nth-child(6),
+.documents-table td:nth-child(6) {
+  width: 11%;
+}
+
+.documents-table th:nth-child(7),
+.documents-table td:nth-child(7) {
+  width: 16%;
+}
+
+.documents-table .cell-text strong {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.documents-table .cell-text span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .cell-user,
 .cell-doc {
   display: flex;
@@ -1636,7 +1776,7 @@ a:focus-visible {
 }
 
 .modal-card {
-  width: min(480px, 100%);
+  width: min(520px, 100%);
   max-height: calc(100vh - 40px);
   overflow-y: auto;
   padding: 22px;
@@ -1687,6 +1827,16 @@ a:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.modal-card .title-input {
+  height: 46px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.modal-card .author-input {
+  height: 44px;
+}
+
 .modal-card input::placeholder {
   color: var(--faint);
 }
@@ -1723,6 +1873,77 @@ a:focus-visible {
   font-size: 11.5px;
   line-height: 1.4;
   word-break: break-all;
+}
+
+.mode-choice {
+  margin-bottom: 14px;
+}
+
+.mode-choice-label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mode-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-options button {
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(10, 14, 25, 0.7);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.mode-options button:hover:not(:disabled) {
+  border-color: rgba(124, 140, 255, 0.4);
+  color: var(--text);
+}
+
+.mode-options button.active {
+  border-color: rgba(124, 140, 255, 0.65);
+  background: var(--accent-soft);
+  color: #d7dcff;
+}
+
+.mode-options button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mode-choice .file-hint {
+  margin: 7px 0 0;
+}
+
+/* Higher specificity than `.documents-table .cell-text span`. */
+.documents-table .cell-text .mode-badge {
+  display: inline-flex;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.documents-table .cell-text .mode-badge.manual {
+  background: var(--mint-soft);
+  color: var(--mint);
 }
 
 .form-note {

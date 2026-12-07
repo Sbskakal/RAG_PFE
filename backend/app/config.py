@@ -1,4 +1,4 @@
-"""Shared settings for the ingestion pipeline."""
+"""Application settings loaded from environment variables / backend/.env."""
 
 from __future__ import annotations
 
@@ -25,37 +25,32 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.getenv(name, str(default)))
-    except ValueError:
-        return default
+def _origins(name: str, default: str) -> tuple[str, ...]:
+    raw = os.getenv(name, default)
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
 @dataclass(frozen=True)
 class Settings:
     database_url: str
+    jwt_secret_key: str
+    access_token_expire_minutes: int
+    cors_origins: tuple[str, ...]
+
     pdf_dir: Path
     data_dir: Path
     chroma_dir: Path
-    bm25_path: Path
     max_upload_mb: int
-    chunk_tokens: int
-    chunk_overlap_ratio: float
+
     embedding_provider: str
     embedding_model: str
     embedding_device: str
     embedding_batch_size: int
-    ocr_langs: str
-    ocr_min_chars: int
-    figure_min_pixels: int
-    figure_dpi: int
-    metadata_pages: int
+
     llm_provider: str
     llm_model: str
     llm_api_key: str
     llm_base_url: str
-    metadata_max_chars: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -74,13 +69,18 @@ class Settings:
                 "DATABASE_URL",
                 "postgresql://postgres:123@127.0.0.1:5432/rag_db",
             ),
+            jwt_secret_key=_env("JWT_SECRET_KEY", "dev-only-change-me"),
+            access_token_expire_minutes=_env_int(
+                "ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 24
+            ),
+            cors_origins=_origins(
+                "CORS_ORIGINS",
+                "http://localhost:5173,http://127.0.0.1:5173",
+            ),
             pdf_dir=Path(_env("PDF_DIR", str(PROJECT_DIR / "pdf"))).resolve(),
             data_dir=data_dir,
             chroma_dir=Path(_env("CHROMA_DIR", str(data_dir / "chroma"))).resolve(),
-            bm25_path=Path(_env("BM25_PATH", str(data_dir / "bm25.pkl"))).resolve(),
             max_upload_mb=_env_int("MAX_UPLOAD_MB", 50),
-            chunk_tokens=_env_int("CHUNK_TOKENS", 500),
-            chunk_overlap_ratio=_env_float("CHUNK_OVERLAP_RATIO", 0.12),
             embedding_provider=_env("EMBEDDING_PROVIDER", "sentence").lower(),
             embedding_model=_env(
                 "EMBEDDING_MODEL",
@@ -88,16 +88,10 @@ class Settings:
             ),
             embedding_device=_env("EMBEDDING_DEVICE", "cpu"),
             embedding_batch_size=_env_int("EMBEDDING_BATCH_SIZE", 32),
-            ocr_langs=_env("OCR_LANGS", "fra+eng"),
-            ocr_min_chars=_env_int("OCR_MIN_CHARS", 40),
-            figure_min_pixels=_env_int("FIGURE_MIN_PIXELS", 80),
-            figure_dpi=_env_int("FIGURE_DPI", 150),
-            metadata_pages=_env_int("METADATA_PAGES", 2),
             llm_provider=provider,
             llm_model=_env("LLM_MODEL", "deepseek-chat"),
             llm_api_key=api_key,
             llm_base_url=_env("LLM_BASE_URL", "https://api.deepseek.com"),
-            metadata_max_chars=_env_int("METADATA_MAX_CHARS", 12000),
         )
 
     def ensure_directories(self) -> None:

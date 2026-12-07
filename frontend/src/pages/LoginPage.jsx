@@ -112,7 +112,7 @@ export default function LoginPage() {
                   id="email"
                   type="email"
                   autoComplete="email"
-                  placeholder="prenom.nom@university.dz"
+                  placeholder="prenom.nom@ensam.edu.ma"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   required

@@ -17,8 +17,8 @@ const DAY = 24 * HOUR
 const ago = (ms) => new Date(Date.now() - ms).toISOString()
 
 export const DEMO_ACCOUNTS = [
-  { label: 'Administrateur', email: 'admin@university.dz', password: 'admin123' },
-  { label: 'Utilisateur', email: 'user@university.dz', password: 'user123' },
+  { label: 'Administrateur', email: 'admin@ensam.edu.ma', password: 'admin123' },
+  { label: 'Utilisateur', email: 'user@ensam.edu.ma', password: 'user123' },
 ]
 
 function seedDb() {
@@ -27,7 +27,7 @@ function seedDb() {
       id: 1,
       name: 'Amina Benali',
       role: 'admin',
-      email: 'admin@university.dz',
+      email: 'admin@ensam.edu.ma',
       password: 'admin123',
       created_at: ago(120 * DAY),
     },
@@ -35,7 +35,7 @@ function seedDb() {
       id: 2,
       name: 'Yacine Haddad',
       role: 'user',
-      email: 'user@university.dz',
+      email: 'user@ensam.edu.ma',
       password: 'user123',
       created_at: ago(90 * DAY),
     },
@@ -43,7 +43,7 @@ function seedDb() {
       id: 3,
       name: 'Lina Cherif',
       role: 'user',
-      email: 'lina@university.dz',
+      email: 'lina@ensam.edu.ma',
       password: 'lina123',
       created_at: ago(60 * DAY),
     },
@@ -471,6 +471,69 @@ export async function sendMessage({ historyId, text, user }) {
     historyId: history.id,
     userMessage: { ...userMessage, citation: null },
     answer: { ...aiMessage, citation: answer.citation },
+  }
+}
+
+export async function appendRetrievalMessages({
+  historyId,
+  text,
+  user,
+  answer = '',
+  results = [],
+}) {
+  const db = loadDb()
+  const question = text.trim()
+  if (!question) throw new Error('Le message est vide.')
+
+  let history = historyId ? findHistory(db, historyId, user.id) : null
+  if (!history) {
+    if (historyId) throw new Error('Discussion introuvable.')
+    const title =
+      question.length > 60 ? `${question.slice(0, 57)}…` : question
+    history = {
+      id: db.seq.histories++,
+      titre: title,
+      creation_date: new Date().toISOString(),
+      user_id: user.id,
+    }
+    db.histories.push(history)
+  }
+
+  const userMessage = {
+    id: db.seq.messages++,
+    id_history: history.id,
+    date_creation: new Date().toISOString(),
+    message: question,
+    sender: 'human',
+    meta_data: null,
+  }
+  db.messages.push(userMessage)
+
+  const answerText =
+    (answer || '').trim() ||
+    (results.length
+      ? results.length === 1
+        ? 'J’ai trouvé un passage pertinent dans les documents indexés :'
+        : `J’ai trouvé ${results.length} passages pertinents dans les documents indexés :`
+      : "Je n’ai trouvé aucun passage pertinent dans les documents indexés. Essayez de reformuler ou d’indexer davantage de mémoires.")
+
+  const aiMessage = {
+    id: db.seq.messages++,
+    id_history: history.id,
+    date_creation: new Date(Date.now() + 1).toISOString(),
+    message: answerText,
+    sender: 'ai',
+    meta_data: null,
+    retrieval: results,
+  }
+  db.messages.push(aiMessage)
+  saveDb(db)
+
+  return {
+    history,
+    historyId: history.id,
+    userMessage: { ...userMessage, citation: null },
+    answer: { ...aiMessage, citation: null },
   }
 }
 

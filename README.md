@@ -6,34 +6,40 @@ university's research papers.
 | Part | Status |
 | --- | --- |
 | **Database** | `rag_db` created inside the running `my-postgres` container (postgres:18), schema + example rows |
-| **Backend** | FastAPI in `backend/main.py` — JWT auth, admin users CRUD, documents CRUD, and PDF upload are implemented; histories/messages/chat are still stubs |
-| **Frontend** | React + Vite in `frontend/` — login and admin CRUD are connected to the real FastAPI backend; the chat/history UI still uses local mock data |
+| **Backend** | FastAPI in `backend/main.py` — JWT auth, admin users CRUD, documents CRUD, PDF upload/ingestion, retrieval + answer generation (`POST /chat`), and persistent chat histories/messages |
+| **Frontend** | New interface in `frontend2/frontend/` (indigo/slate Tailwind UI, campus-photo login, full admin console) and the original app in `frontend/` — both connected to the real backend |
 
 ## Project layout
 
 ```
 backend/
-  main.py            FastAPI app: auth, users/document CRUD, PDF storage; ingestion router
-  requirements.txt   Python dependencies
+  main.py              FastAPI assembly: CORS, routers, /health
+  requirements.txt     Python dependencies
   app/
-    config.py        ingestion settings (env/.env)
-    db.py            PostgreSQL helpers
-    llm.py           LLM/VLM provider abstraction + FakeLLM
-    ingestion/
-      validate.py    magic-byte PDF validation, size, sha256
-      extract.py     PyMuPDF pages, blocks, headings/sections
-      ocr.py         optional Tesseract page OCR
-      figures.py     image/table extraction, captions, on-demand crops
-      metadata.py    heuristics + one LLM metadata proposal
-      chunking.py    section-aware overlapping chunks
-      embeddings.py  sentence-transformers + fake test embeddings
-      indexing.py    Chroma `chunks` / `figures` collections
-      bm25_index.py  persisted BM25 over Chroma chunk documents
-      pipeline.py    orchestration, statuses, cleanup
-      tasks.py       synchronous task entry point (Celery optional)
-      cli.py         ingest / reindex / delete / status
-      routes.py      FastAPI ingestion routes
-  tests/             pytest fixtures and pipeline tests
+    config.py          environment settings (.env)
+    db.py              PostgreSQL helpers
+    deps.py            get_db, JWT, current-user/admin dependencies
+    schemas.py         Pydantic request/response contracts
+    routers/
+      auth.py          POST /login, GET /me
+      users.py         /admin/users CRUD
+      documents.py     /admin/documents CRUD, POST /add, file endpoints
+      ingestion.py     /documents upload, status, reindex, metadata, delete
+      chat.py          POST /chat (retrieval, answer, persistence)
+      histories.py     /history and /messages for the chat UI
+    services/
+      documents.py     PDF storage, registration, metadata, delete
+      ingestion.py     LangGraph runner, statuses, reindex
+    rag/
+      graph.py         LangGraph ingestion (PDF -> chunks -> Chroma)
+      llm.py           DeepSeek chat provider + LangChain model
+      embeddings.py    sentence-transformers provider
+      store.py         Chroma collection + cached retrieval index
+      metadata.py      metadata validation/merge helpers
+      validation.py    magic-byte PDF validation
+      chat.py          RAG prompt construction and answer generation
+  tests/               pytest suite (graph, prompts, validation, metadata)
+  data/                Chroma runtime data (git-ignored)
 database/
   01_create_database.sql
   02_schema.sql      final schema (users, documents, history, citation, messages)
@@ -44,17 +50,24 @@ database/
   07_document_files_integrity.sql  historical (superseded)
   08_move_pdfs_to_disk.py     one-time migration of old DB-stored PDFs to ./pdf
   09_ingestion.sql            keywords, status_detail, validated columns
+  10_metadata_mode.sql        auto/manual metadata filling mode on documents
 pdf/                  uploaded PDFs, named pdf/<sha256>.pdf
 frontend/
   src/
-    mock/api.js      mock backend used until the FastAPI functions are written
+    mock/api.js      local mock histories used by the chat UI
     context/         auth session
     components/      Sidebar, Icon, ProtectedRoute
     pages/           LoginPage, ChatPage, AdminPage
     styles.css
   package.json
+frontend2/frontend/   new React 19 + Tailwind interface (login, chat, admin)
+  public/campus.png   login background photo
+  src/
+    api/client.js      fetch client for every backend endpoint
+    components/        Sidebar, ui primitives, AdminShell, ProtectedRoute
+    pages/             LoginPage, ChatPage, AdminPage, Dashboard/Users/Documents/Settings
+    context/           auth session
 bd/                  local PostgreSQL data volume for the Docker container
-examples/, user/     empty folders, left untouched
 ```
 
 ## Database
@@ -84,9 +97,9 @@ python database/08_move_pdfs_to_disk.py
 
 | Role | Email | Password |
 | --- | --- | --- |
-| Admin | `admin@university.dz` | `admin123` |
-| User | `user@university.dz` | `user123` |
-| User | `lina@university.dz` | `lina123` |
+| Admin | `admin@ensam.edu.ma` | `admin123` |
+| User | `user@ensam.edu.ma` | `user123` |
+| User | `lina@ensam.edu.ma` | `lina123` |
 
 Passwords in the database are bcrypt hashes created with
 `crypt(password, gen_salt('bf'))`; the plain values above exist only as demo
@@ -111,6 +124,11 @@ credentials.
   and chunk counts, failed pages, OCR pages, and error stage/message.
 - Ingestion adds `keywords` (comma-separated string), `status_detail`, and
   `validated` (document-level human validation flag) to `documents`.
+- `documents.metadata_mode` (`auto` | `manual`) records how metadata is filled.
+  `auto` lets the ingestion graph propose metadata from the PDF; `manual` keeps
+  the admin-entered values authoritative and the LLM never rewrites them, on
+  first ingestion or on reindex. Existing rows are backfilled as `manual` by
+  migration `10`, because they were created through the manual admin form.
 - `documents.filiere` and `citation.filiere` use the `filiere_enum` type:
   `IATD`, `GED`, `CIVIL`, `GEE`, `GIP`, `GI-ILSI`, `GME`, `GMP`, `GMS`,
   `GM-CISM`. The API rejects any other value with **422**.
@@ -136,7 +154,27 @@ uvicorn backend.main:app --reload --port 8000
 - The document `filiere` is validated against the PostgreSQL `filiere_enum`
   type, and `status` against `document_status`, in request bodies and multipart
   forms. Invalid values return **422**.
-- Still stubs: `/history*`, `/messages*`, `/citations/*`, `POST /chat`.
+- `POST /chat` authenticates the user or admin, embeds the message with the same
+  local embeddings model used for indexing, retrieves the top 3 `chunks`, and
+  generates an answer with the configured LLM (DeepSeek via `app/rag/llm.py`).
+- The LLM prompt contains a system instruction to answer **only** from the
+  retrieved chunks, the numbered retrieved context, the recent conversation
+  history, and the user question. Retrieved text and history are delimited and
+  treated as untrusted data.
+- The response returns the generated `answer`, the numbered `results` (text,
+  page, section, document metadata, distance/score), the model name and the
+  echoed `history_id`.
+- `POST /chat` persists the exchange: when `history_id` is omitted it creates a
+  conversation (titled from the question), stores the human message and the AI
+  answer, and attaches a citation built from the best retrieved chunk. The
+  response includes `history_id`, `user_message` and `answer_message` so the UI
+  can render the saved rows immediately.
+- Conversation endpoints: `GET/POST /history`, `PATCH/DELETE /history/{id}`,
+  `GET /history/{id}/messages`, `GET /messages?history_id=`, and
+  `PATCH/DELETE /messages/{id}`. Editing a human message deletes every later
+  message (keeping the `human → ai → human` alternation); deleting a message
+  removes it and the messages that followed; orphaned citation rows are cleaned
+  up with them.
 - Passwords are verified and hashed inside PostgreSQL with `pgcrypto`
   (`crypt()` / `gen_salt('bf')`), so no plain-text password is stored.
 - **PDF binaries are stored on disk** in `pdf/` (default
@@ -149,7 +187,23 @@ uvicorn backend.main:app --reload --port 8000
   document row is created.
 - Uploads are limited to **50 MB** and must be PDFs. The DB also has a
   `file_size <= 52428800` check as a second guard.
-- CORS is configured for the Vite dev server on port 5173.
+- CORS origins come from `CORS_ORIGINS` (default: the Vite dev server on 5173).
+
+### Ingestion engine
+
+The API runs the **LangGraph ingestion graph** in `backend/app/rag/graph.py`;
+`backend/app/services/ingestion.py` wraps it and handles PostgreSQL statuses,
+metadata, Chroma cleanup and reindex. It uses the same `chunks` collection and
+embedding model as `/chat`, so retrieval works without a second index.
+
+- Upload flow: `POST /add` stores the PDF + row, then the frontend calls
+  `POST /documents/{id}/reindex`, which runs the graph as a background task.
+- Status: `waiting → running → indexed` (or `error` with the failing stage in
+  `status_detail`).
+- Scanned PDFs use RapidOCR (`rapidocr-onnxruntime`); a PDF with no extractable
+  text ends as `error` with an explicit `status_detail.error`.
+- The metadata proposal uses DeepSeek JSON mode; if the LLM is unavailable the
+  admin-entered metadata is kept and ingestion still succeeds.
 
 ### Backend environment variables
 
@@ -158,122 +212,84 @@ uvicorn backend.main:app --reload --port 8000
 | `DATABASE_URL` | `postgresql://postgres:123@127.0.0.1:5432/rag_db` |
 | `JWT_SECRET_KEY` | `dev-only-change-me` (change outside development) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` (24 hours) |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` |
 | `PDF_DIR` | `<project>/pdf` |
 | `DATA_DIR` | `backend/data` |
 | `CHROMA_DIR` | `<DATA_DIR>/chroma` |
-| `BM25_PATH` | `<DATA_DIR>/bm25.pkl` |
 | `MAX_UPLOAD_MB` | `50` |
 | `EMBEDDING_PROVIDER` | `sentence` (`fake` for offline runs) |
 | `EMBEDDING_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
-| `CHUNK_TOKENS` / `CHUNK_OVERLAP_RATIO` | `500` / `0.12` |
-| `OCR_LANGS` | `fra+eng` |
 | `LLM_PROVIDER` | `auto` (`deepseek` if a key is present, else `fake`) |
 | `LLM_MODEL` | `deepseek-chat` |
 | `LLM_BASE_URL` | `https://api.deepseek.com` |
 | `DEEPSEEK_API_KEY` | from `backend/.env` (also accepts `DEEPSEEK-API-KEY`) |
 
-## Ingestion pipeline (POC)
+## Ingestion pipeline
 
-The CLI is the primary interface. Run it from `backend/`:
+1. Upload (`POST /add` or `POST /documents`) validates the PDF magic bytes, size
+   and SHA-256, then stores `pdf/<sha256>.pdf` and the `documents` row.
+2. `POST /documents/{id}/reindex` runs the LangGraph graph in a background task:
+   hash → load text (RapidOCR fallback for scans) → metadata proposal → split →
+   embed → Chroma.
+3. The runner updates `documents.status` (`waiting` → `running` →
+   `indexed`/`error`) and merges metadata into the row and every chunk.
+4. Reindexing deletes the document's previous vectors first
+   (`{document_id}:c:{n}` ids); deleting a document removes its vectors, row and
+   PDF.
 
-```powershell
-cd backend
-python -m app.ingestion.cli ingest C:\path\to\report.pdf
-python -m app.ingestion.cli ingest C:\path\to\folder
-python -m app.ingestion.cli reindex 12
-python -m app.ingestion.cli delete 12
-python -m app.ingestion.cli status 12
-```
-
-Useful offline options:
-
-```powershell
-python -m app.ingestion.cli --embedding-provider fake --llm-provider fake ingest .\reports
-```
-
-Pipeline order: magic-byte validation + size + SHA-256 dedup → per-page native/OCR
-text → PyMuPDF sections/headings → figures/tables (bbox + caption, on-demand
-crop, optional VLM description) → one LLM metadata proposal (untrusted PDF text
-is delimited) → section-aware overlapping chunks → embeddings → Chroma
-`chunks` and `figures` → BM25 rebuild → `status='indexed'`.
-
-- Statuses: `waiting` (pending), `running`, `indexed`, `error`. Failure details
-  and page counts are in `documents.status_detail`.
-- Duplicate content returns 409 / `DuplicateDocumentError` and creates nothing.
-- A failed pipeline deletes that document's Chroma entries before setting
-  `status='error'`.
-- Reindexing deletes existing vectors by `document_id` and rebuilds them.
-- Chroma ids are `{document_id}:c:{n}` and `{document_id}:f:{n}`.
-- `update_document_metadata` writes PostgreSQL first, then updates Chroma
-  metadata; deleting a document removes PostgreSQL rows, Chroma entries and the
-  PDF file.
-- OCR is optional. Install Tesseract and `pytesseract` to enable it; without the
-  Tesseract binary, low-text pages are logged and skipped.
-- Tests use deterministic fake embeddings and a fake LLM, so no model download
-  or network call is needed.
-
-FastAPI ingestion routes are mounted under `/documents` (admin auth for now;
-TODO: add the librarian role). Uploads return 202 and run in a background task.
+FastAPI ingestion routes are mounted under `/documents` with admin auth.
 
 ### Tests
 
 ```powershell
-python -m pytest backend/tests -q
+python -m pytest -q
 ```
 
-Tests use `rag_test` PostgreSQL database. The session fixture creates it if
-missing and applies `02_schema.sql` via `docker exec my-postgres psql`.
-They use deterministic fake embeddings and a fake LLM, so no model download or
-network call is needed. Current result: **88 passed**.
-
-### Verification status on this machine
-
-Verified:
-
-- 88 unit/integration tests pass (dedup, validation, per-page OCR decision,
-  chunk metadata, deterministic ids, idempotent reindex, failure cleanup,
-  metadata sync, delete, figures, BM25).
-- CLI `ingest`, `status`, `reindex`, and `delete` work on `rag_test` with fake
-  providers.
-- The real multilingual sentence-transformers model downloaded successfully
-  (384-dimensional vectors) and semantic Chroma search ranked the correct
-  document first for two distinct queries.
-- The FastAPI ingestion routes were exercised end-to-end: unauthenticated 401,
-  missing 404, invalid PDF 422, duplicate 409, valid upload 202 →
-  `indexed` → delete 204.
-- DeepSeek text LLM is reachable from `backend/.env` (a minimal call returned
-  `OK`).
-
-Not verified / limitations:
-
-- **Tesseract is not installed on this machine.** `ocr_available()` is false.
-  Per-page OCR selection is tested by injecting a fake OCR function; real
-  scanned-page OCR was not verified. Install the Tesseract binary and put it on
-  `PATH` to enable it.
-- **No vision-capable model is configured.** DeepSeek is text-only, so real
-  figure image descriptions were not verified. Figures are still extracted,
-  cropped and indexed with caption/description fields; the description may be
-  empty when the VLM call fails.
-- **Celery is not installed.** The POC uses synchronous pipeline functions and
-  FastAPI background tasks; no Celery worker or broker was verified.
-- The users schema has no `librarian` role yet; ingestion routes use the existing
-  admin dependency with a marked TODO.
-- Heading/caption detection are heuristics and may need tuning on real reports.
+Coverage: LangGraph ingestion (native, scanned/OCR, duplicate, idempotent
+reindex), the chat prompt, PDF validation, metadata helpers. Tests use fake
+embeddings and a fake LLM; no PostgreSQL, network or model download is required.
 
 ### Declared endpoints
 
 | Area | Endpoints |
 | --- | --- |
+| Health | `GET /health` |
 | Auth | `POST /login`, `GET /me` |
-| Histories | `GET /history`, `POST /history`, `GET /history/{id}`, `PATCH /history/{id}`, `DELETE /history/{id}` |
-| Messages | `GET /messages/{history_id}`, `PATCH /messages/{id}`, `DELETE /messages/{id}` |
-| Citations | `GET /citations/{id}` |
 | Chat / RAG | `POST /chat` |
+| Conversations | `GET/POST /history`, `PATCH/DELETE /history/{id}`, `GET /history/{id}/messages`, `GET /messages?history_id=`, `PATCH/DELETE /messages/{id}` |
 | Admin users | `GET/POST /admin/users`, `GET/PATCH/DELETE /admin/users/{id}` |
-| Admin documents | `GET/POST /admin/documents`, `GET/PATCH/DELETE /admin/documents/{id}` |
-| Upload | `POST /add` |
+| Admin documents | `GET/POST /admin/documents`, `GET/PATCH/DELETE /admin/documents/{id}`, `GET/PUT/DELETE /admin/documents/{id}/file` |
+| Upload | `POST /add` (single file, `metadata_mode=auto\|manual`), `POST /add/bulk` (several files, always auto), `POST /documents` |
+| Ingestion | `GET /documents/{id}/status`, `POST /documents/{id}/reindex`, `PATCH /documents/{id}/metadata`, `DELETE /documents/{id}` |
 
 ## Frontend
+
+Both apps talk to the same FastAPI backend. Start it first.
+
+### New interface — `frontend2/frontend/`
+
+React 19 + Vite + Tailwind CSS v4 + lucide-react + react-router-dom.
+
+```bash
+npm --prefix frontend2/frontend install
+npm --prefix frontend2/frontend run dev
+```
+
+Open <http://localhost:5173>. The login card is layered over the campus photo
+(`public/campus.png`).
+
+- Same demo accounts as below.
+- Login, chat (histories, messages, citations) and the admin console all use the
+  real API; conversations survive a refresh.
+- Chat: create/rename/delete histories, edit a user message (drops the messages
+  that followed), delete messages, source cards for the latest answer, and a
+  cursor-blocked **Paramètres** button for non-admins.
+- Admin: dashboard with live counts, user CRUD, document CRUD, PDF upload with
+  auto/manual metadata, download, reindex polling and status badges.
+- Vite proxies `/api/*` to `http://127.0.0.1:8000`, stripping `/api`
+  (`frontend2/frontend/vite.config.js`).
+
+### Original interface — `frontend/`
 
 Start the backend first, then:
 
@@ -288,19 +304,27 @@ Open <http://localhost:5173>.
   demo-account buttons on the login page (the database accounts above).
 - The user list, user CRUD, document list and document CRUD come from
   PostgreSQL.
-- Adding a document requires a PDF. The form also has a **Filière** select
-  (`IATD`, `GED`, `CIVIL`, `GEE`, `GIP`, `GI-ILSI`, `GME`, `GMP`, `GMS`,
-  `GM-CISM`), **Auteur**, **Année**, **Entreprise** and **Statut**
-  (`waiting`, `running`, `indexed`, `error`). Saving posts multipart data to
-  `/add`, which computes the SHA-256, writes the PDF to `pdf/<sha256>.pdf`, and
-  stores the path/hash metadata in `documents`.
+- Adding a document requires a PDF. Choose the metadata filling mode:
+  **Automatique (IA)** extracts the metadata from the PDF after ingestion, or
+  **Manuel** requires the **Filière** select (`IATD`, `GED`, `CIVIL`, `GEE`,
+  `GIP`, `GI-ILSI`, `GME`, `GMP`, `GMS`, `GM-CISM`), **Auteur**, **Année**,
+  **Entreprise** and **Encadrant** fields (the LLM never overwrites them).
+- Select **several PDFs at once** to bulk-add them (`POST /add/bulk`): the
+  manual option is disabled and every file is filled automatically.
+- Saving posts multipart data to `/add`, which computes the SHA-256, writes the
+  PDF to `pdf/<sha256>.pdf`, and stores the path/hash metadata in `documents`.
 - The documents table shows author + company, filière, encadrant, year and a
   colored status badge.
 - Editing a document can replace its PDF (`PUT /admin/documents/{id}/file`);
   documents with a stored PDF get a download button.
-- The chat/history UI still uses `src/mock/api.js` with localStorage
-  (`rag_mock_db_v1`). It will be wired to the backend once the history/message
-  and `/chat` endpoints are implemented.
+- The chat UI sends messages and recent history to the real `POST /chat`
+  endpoint, displays the generated answer, and shows the top 3 retrieved
+  passages as numbered source cards (page, document title,
+  author/encadrant/filière/year and snippet).
+- Chat histories and message storage still use `src/mock/api.js` with
+  localStorage (`rag_mock_db_v1`). The backend answer is stored in that local
+  mock conversation; implementing server-side history/message endpoints and
+  wiring them up is the next step.
 - The session is stored under `rag_session_v2`. Old mock sessions are ignored;
   log in again with a database account.
 - The non-admin **Paramètres** button is visible but disabled, with a
@@ -310,8 +334,7 @@ Open <http://localhost:5173>.
 
 ## Next steps
 
-1. Implement the remaining stubs: histories, messages, citations, and the RAG
-   `/chat` pipeline.
-2. Point the chat UI at those endpoints instead of the mock module.
-3. Add text extraction, chunking, embeddings and vector search for the stored
-   PDFs.
+1. Optionally stream the LLM answer to the UI.
+2. Persist the retrieved source cards per AI message (JSONB column) so the
+   three-card source view survives a refresh.
+3. Support attaching documents from the chat bar.

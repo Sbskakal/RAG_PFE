@@ -3,16 +3,16 @@
 --   docker exec -i my-postgres psql -U postgres -d rag_db -v ON_ERROR_STOP=1 < database/03_seed.sql
 --
 -- Demo accounts (passwords are stored as bcrypt hashes):
---   admin@university.dz / admin123   (role: admin)
---   user@university.dz  / user123    (role: user)
---   lina@university.dz  / lina123    (role: user)
+--   admin@ensam.edu.ma / admin123   (role: admin)
+--   user@ensam.edu.ma  / user123    (role: user)
+--   lina@ensam.edu.ma  / lina123    (role: user)
 
 TRUNCATE messages, citation, history, documents, users RESTART IDENTITY CASCADE;
 
 INSERT INTO users (name, role, email, password) VALUES
-    ('Amina Benali',  'admin', 'admin@university.dz', crypt('admin123', gen_salt('bf', 10))),
-    ('Yacine Haddad', 'user',  'user@university.dz',  crypt('user123',  gen_salt('bf', 10))),
-    ('Lina Cherif',   'user',  'lina@university.dz',  crypt('lina123',  gen_salt('bf', 10)));
+    ('Amina Benali',  'admin', 'admin@ensam.edu.ma', crypt('admin123', gen_salt('bf', 10))),
+    ('Yacine Haddad', 'user',  'user@ensam.edu.ma',  crypt('user123',  gen_salt('bf', 10))),
+    ('Lina Cherif',   'user',  'lina@ensam.edu.ma',  crypt('lina123',  gen_salt('bf', 10)));
 
 INSERT INTO documents (name, filiere, encadrant, author, year, company, status, uploaded_by) VALUES
     ('Retrieval-Augmented Generation for Academic Search',

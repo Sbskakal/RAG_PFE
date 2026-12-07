@@ -2,23 +2,24 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
+  appendRetrievalMessages,
   deleteHistory,
   deleteMessage,
   getHistories,
   getMessages,
   renameHistory,
-  sendMessage,
   updateMessage,
 } from '../mock/api'
+import { askAssistant } from '../api/client'
 import Sidebar from '../components/Sidebar'
 import Icon from '../components/Icon'
 import { formatRelative, formatTime, initials } from '../utils/format'
 
 const SUGGESTIONS = [
-  "Qu'est-ce que le RAG et comment est-il utilisé pour la recherche académique ?",
-  'Comment fonctionne la reconnaissance de texte manuscrit arabe ?',
-  'Quelles sont les principales menaces sur les réseaux IoT ?',
-  'Comment le reinforcement learning optimise-t-il les chaînes logistiques ?',
+  'Que disent les mémoires sur les graphes de connaissances et les LLM ?',
+  'Quels passages parlent de génération augmentée par récupération ?',
+  'Quelles méthodes sont proposées pour relier graphes et modèles de langage ?',
+  'Quelles limites ou résultats sont décrits dans les documents indexés ?',
 ]
 
 function Welcome({ onAsk }) {
@@ -30,7 +31,7 @@ function Welcome({ onAsk }) {
       <h2>Explorez les mémoires de l'université</h2>
       <p>
         Posez une question : l'assistant retrouve les passages pertinents dans les
-        mémoires et articles, puis répond avec ses sources.
+        mémoires et articles indexés, puis vous les présente avec leurs sources.
       </p>
       <div className="suggestions">
         {SUGGESTIONS.map((suggestion) => (
@@ -44,7 +45,7 @@ function Welcome({ onAsk }) {
 }
 
 export default function ChatPage() {
-  const { user, logout } = useAuth()
+  const { user, token, logout } = useAuth()
   const navigate = useNavigate()
   const params = useParams()
 
@@ -141,6 +142,10 @@ export default function ChatPage() {
     setError('')
     setSending(true)
 
+    const promptHistory = messages
+      .slice(-10)
+      .map(({ sender, message }) => ({ sender, message }))
+
     const optimistic = {
       id: `tmp-${Date.now()}`,
       id_history: selectedId,
@@ -152,25 +157,37 @@ export default function ChatPage() {
     setMessages((previous) => [...previous, optimistic])
 
     try {
-      const result = await sendMessage({ historyId: selectedId, text, user })
+      const result = await askAssistant(token, text, promptHistory, 3)
+      const saved = await appendRetrievalMessages({
+        historyId: selectedId,
+        text,
+        user,
+        answer: result.answer,
+        results: result.results ?? [],
+      })
       const freshHistories = await getHistories(user.id)
       setHistories(freshHistories)
 
       if (!selectedId) {
-        navigate(`/chat/${result.historyId}`, { replace: true })
-        setMessages([result.userMessage, result.answer])
+        navigate(`/chat/${saved.historyId}`, { replace: true })
+        setMessages([saved.userMessage, saved.answer])
       } else {
         setMessages((previous) => [
           ...previous.filter((message) => message.id !== optimistic.id),
-          result.userMessage,
-          result.answer,
+          saved.userMessage,
+          saved.answer,
         ])
       }
     } catch (err) {
+      if (err.status === 401) {
+        logout()
+        navigate('/login', { replace: true })
+        return
+      }
       setMessages((previous) =>
         previous.filter((message) => message.id !== optimistic.id),
       )
-      setError(err.message || "L'envoi du message a échoué.")
+      setError(err.message || "La génération de réponse a échoué.")
     } finally {
       setSending(false)
     }
@@ -313,6 +330,38 @@ export default function ChatPage() {
                     .join(' · ')}
                 </span>
               </div>
+            </div>
+          )}
+
+          {!isHuman && message.retrieval?.length > 0 && (
+            <div className="retrieval-results">
+              {message.retrieval.map((item, index) => {
+                const meta = item.metadata || {}
+                return (
+                  <div className="retrieval-card" key={item.id || index}>
+                    <div className="retrieval-head">
+                      <span className="citation-label">Source {index + 1}</span>
+                      <span className="retrieval-page">
+                        {[
+                          meta.page ? `page ${meta.page}` : null,
+                          meta.section || null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    <div className="retrieval-title">
+                      {meta.title || meta.document1 || 'Document indexé'}
+                    </div>
+                    <p className="retrieval-snippet">{item.text}</p>
+                    <div className="retrieval-meta">
+                      {[meta.author, meta.encadrant, meta.filiere, meta.year]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           )}
 

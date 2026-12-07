@@ -16,7 +16,17 @@ export class ApiError extends Error {
 function errorMessage(response, data) {
   if (typeof data?.detail === 'string') return data.detail
   if (Array.isArray(data?.detail)) {
-    return data.detail.map((item) => item.msg ?? String(item)).join(', ')
+    return data.detail
+      .map((item) => {
+        if (typeof item === 'string') return item
+        if (item?.msg) return item.msg
+        if (item?.filename) {
+          return item.detail ? `${item.filename} : ${item.detail}` : item.filename
+        }
+        if (item?.detail) return String(item.detail)
+        return JSON.stringify(item)
+      })
+      .join(' · ')
   }
   return `Erreur ${response.status}`
 }
@@ -133,21 +143,51 @@ export function deleteDocument(token, documentId) {
   })
 }
 
-// Creates a document and stores the PDF binary in PostgreSQL (/add).
+// Creates a document and stores the PDF binary on disk (/add).
+// metadataMode: 'auto' lets the ingestion graph fill the metadata from the PDF;
+// 'manual' keeps the submitted values authoritative (the LLM never rewrites
+// them, including on reindex).
 export function uploadDocument(
   token,
-  { file, name, filiere, encadrant, author, year, company, status },
+  {
+    file,
+    metadataMode = 'auto',
+    name,
+    filiere,
+    encadrant,
+    author,
+    year,
+    company,
+    status,
+  },
 ) {
   const form = new FormData()
   form.append('file', file)
-  form.append('name', name)
-  form.append('filiere', filiere)
-  form.append('encadrant', encadrant)
-  form.append('author', author)
-  form.append('year', String(year))
-  if (company) form.append('company', company)
+  form.append('metadata_mode', metadataMode)
   form.append('status', status || 'waiting')
+
+  if (metadataMode === 'manual') {
+    form.append('name', name)
+    form.append('filiere', filiere)
+    form.append('encadrant', encadrant)
+    form.append('author', author)
+    form.append('year', String(year))
+  } else {
+    if (name) form.append('name', name)
+    if (filiere) form.append('filiere', filiere)
+    if (encadrant) form.append('encadrant', encadrant)
+    if (author) form.append('author', author)
+    if (year) form.append('year', String(year))
+  }
+  if (company) form.append('company', company)
   return request('/add', { method: 'POST', token, body: form })
+}
+
+// Bulk upload (/add/bulk): multiple files always use automatic metadata.
+export function uploadDocumentsBulk(token, files) {
+  const form = new FormData()
+  for (const file of files) form.append('files', file)
+  return request('/add/bulk', { method: 'POST', token, body: form })
 }
 
 // Replaces (or attaches) the PDF of an existing document.
@@ -184,4 +224,58 @@ export async function downloadDocumentFile(token, documentId) {
     throw new ApiError(errorMessage(response, data), response.status)
   }
   return response.blob()
+}
+
+// ---------------------------------------------------------------------------
+// Ingestion pipeline
+// ---------------------------------------------------------------------------
+
+export function reindexDocument(token, documentId) {
+  return request(`/documents/${documentId}/reindex`, {
+    method: 'POST',
+    token,
+  })
+}
+
+export function getIngestionStatus(token, documentId) {
+  return request(`/documents/${documentId}/status`, { token })
+}
+
+export function syncDocumentMetadata(token, documentId, payload) {
+  return request(`/documents/${documentId}/metadata`, {
+    method: 'PATCH',
+    token,
+    body: payload,
+  })
+}
+
+export function deleteIngestedDocument(token, documentId) {
+  return request(`/documents/${documentId}`, { method: 'DELETE', token })
+}
+
+// ---------------------------------------------------------------------------
+// Retrieval
+// ---------------------------------------------------------------------------
+
+export function retrieveContext(token, message, topK = 3) {
+  return request('/chat', {
+    method: 'POST',
+    token,
+    body: { message, top_k: topK },
+  })
+}
+
+export function askAssistant(token, message, history = [], topK = 3) {
+  return request('/chat', {
+    method: 'POST',
+    token,
+    body: {
+      message,
+      top_k: topK,
+      history: history.map(({ sender, message: text }) => ({
+        sender,
+        message: text,
+      })),
+    },
+  })
 }

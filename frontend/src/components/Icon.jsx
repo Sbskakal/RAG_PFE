@@ -60,6 +60,12 @@ const PATHS = {
       <path d="M5 20h14" />
     </>
   ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 0 0-14.9-4M4 5v5h5" />
+      <path d="M4 13a8 8 0 0 0 14.9 4M20 19v-5h-5" />
+    </>
+  ),
   back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   check: <path d="m5 12 4.5 4.5L19 6.5" />,

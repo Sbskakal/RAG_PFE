@@ -1,12 +1,14 @@
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 .env
 backend/.env
 
-# Ingestion runtime data (Chroma, BM25)
+# Ingestion runtime data (Chroma)
 backend/data/
 
 # Node / Vite
@@ -18,6 +20,8 @@ frontend/.vite/
 *.log
 pdf/*
 !pdf/.gitkeep
+reports/*
+!reports/.gitkeep
 
 # Local PostgreSQL data volume created by Docker
 bd/

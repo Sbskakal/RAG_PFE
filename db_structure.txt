@@ -1,0 +1,181 @@
+================================================================================
+ RAG UNIVERSITY — POSTGRESQL DATABASE STRUCTURE
+ Database : rag_db
+ Container: my-postgres (postgres:18)
+ Dump date: 2026-11-26
+================================================================================
+
+TABLE OVERVIEW
+--------------------------------------------------------------------------------
+ Table       | Rows | Purpose
+-------------+------+-----------------------------------------------------------
+ users       |    3 | Accounts and roles
+ history     |    4 | One conversation per chat
+ messages    |   10 | Turns inside a conversation (human / ai)
+ citation    |    4 | Sources attached to an AI message
+ documents   |    7 | Research papers + PDF file metadata + ingestion state
+
+
+ENUM TYPES
+--------------------------------------------------------------------------------
+ document_status : waiting | running | indexed | error
+ filiere_enum    : IATD | GED | CIVIL | GEE | GIP | GI-ILSI | GME | GMP | GMS | GM-CISM
+
+
+================================================================================
+ 1. USERS
+================================================================================
+ Column      | Type                     | Nullable | Default
+-------------+--------------------------+----------+---------------------------
+ id          | integer                  | NO       | nextval('users_id_seq')
+ name        | text                     | NO       | —
+ role        | text                     | NO       | 'user'
+ email       | text                     | NO       | —
+ password    | text                     | NO       | — (bcrypt hash)
+ created_at  | timestamp with time zone | NO       | now()
+
+ PK        : users_pkey (id)
+ UNIQUE    : users_email_key (email)
+ CHECK     : users_role_check — role IN ('admin', 'user')
+ REFERENCED BY:
+   - history.user_id      (ON DELETE CASCADE)
+   - documents.uploaded_by (ON DELETE SET NULL)
+
+
+================================================================================
+ 2. HISTORY
+================================================================================
+ Column        | Type                     | Nullable | Default
+---------------+--------------------------+----------+-------------------------
+ id            | integer                  | NO       | nextval('history_id_seq')
+ titre         | text                     | NO       | —
+ creation_date | timestamp with time zone | NO       | now()
+ user_id       | integer                  | NO       | —
+
+ PK        : history_pkey (id)
+ INDEX     : idx_history_user (user_id)
+ FK        : history_user_id_fkey — user_id -> users(id) ON DELETE CASCADE
+ REFERENCED BY:
+   - messages.id_history (ON DELETE CASCADE)
+
+
+================================================================================
+ 3. MESSAGES
+================================================================================
+ Column        | Type                     | Nullable | Default
+---------------+--------------------------+----------+-------------------------
+ id            | integer                  | NO       | nextval('messages_id_seq')
+ id_history    | integer                  | NO       | —
+ date_creation | timestamp with time zone | NO       | now()
+ message       | text                     | NO       | —
+ sender        | text                     | NO       | — ('human' or 'ai')
+ meta_data     | integer                  | YES      | — (-> citation.id)
+
+ PK        : messages_pkey (id)
+ INDEX     : idx_messages_history (id_history, date_creation)
+ CHECK     : messages_sender_check — sender IN ('human', 'ai')
+ FK        : messages_id_history_fkey — id_history -> history(id) ON DELETE CASCADE
+ FK        : messages_meta_data_fkey — meta_data  -> citation(id) ON DELETE SET NULL
+ NOTE      : sender enforces the human -> ai -> human alternation rule.
+             Editing a human message deletes every later message in its history.
+
+
+================================================================================
+ 4. CITATION
+================================================================================
+ Column      | Type           | Nullable | Default
+-------------+----------------+----------+-------------------------
+ id          | integer        | NO       | nextval('citation_id_seq')
+ document_id | integer        | YES      | —
+ document1   | text           | NO       | — (document name)
+ filiere     | filiere_enum   | YES      | —
+ encadrant   | text           | YES      | —
+ page        | integer        | YES      | —
+
+ PK        : citation_pkey (id)
+ INDEX     : idx_citation_document (document_id)
+ FK        : citation_document_id_fkey — document_id -> documents(id) ON DELETE SET NULL
+ REFERENCED BY:
+   - messages.meta_data (ON DELETE SET NULL)
+
+
+================================================================================
+ 5. DOCUMENTS  (research papers + PDF file + ingestion state)
+================================================================================
+ Column        | Type                     | Nullable | Default
+---------------+--------------------------+----------+-------------------------
+ id            | integer                  | NO       | nextval('documents_id_seq')
+ name          | text                     | NO       | —
+ filiere       | filiere_enum             | NO       | —
+ encadrant     | text                     | NO       | —
+ uploaded_by   | integer                  | YES      | —
+ author        | text                     | NO       | —
+ year          | integer                  | NO       | —
+ company       | text                     | YES      | —
+ status        | document_status          | NO       | 'waiting'
+ file_path     | text                     | YES      | — (pdf/<sha256>.pdf)
+ file_name     | text                     | YES      | — (original filename)
+ file_size     | bigint                   | YES      | — (bytes)
+ sha256        | text                     | YES      | — (content hash)
+ uploaded_at   | timestamp with time zone | NO       | now()
+ keywords      | text                     | YES      | — (comma-separated)
+ status_detail | jsonb                    | NO       | '{}'
+ validated     | boolean                  | NO       | false
+ metadata_mode | text                     | NO       | 'auto'
+
+ PK        : documents_pkey (id)
+ UNIQUE    : documents_sha256_key (sha256) — one PDF = one document
+ INDEX     : idx_documents_search (filiere, encadrant)
+ CHECK     : documents_file_size_check — file_size IS NULL OR
+                                          file_size >= 0 AND file_size <= 52428800
+ CHECK     : documents_metadata_mode_check — metadata_mode IN ('auto', 'manual')
+ FK        : documents_uploaded_by_fkey — uploaded_by -> users(id) ON DELETE SET NULL
+ REFERENCED BY:
+   - citation.document_id (ON DELETE SET NULL)
+
+ status_detail JSONB example (success):
+   {"stage":"done","pages":42,"chunks":180,"sha256":"…","metadata":{…},
+    "metadata_mode":"auto","finished_at":"…"}
+ status_detail JSONB example (failure):
+   {"stage":"graph","error":"…","failed_at":"…"}
+
+
+================================================================================
+ RELATIONSHIPS (ER)
+================================================================================
+
+ users 1 ----< history 1 ----< messages >---- 1 citation >---- 1 documents
+   |                                                              ▲
+   +----------------< documents.uploaded_by ---------------------+
+
+ - Deleting a USER       -> histories and messages deleted (CASCADE);
+                           their documents kept with uploaded_by = NULL.
+ - Deleting a HISTORY    -> its messages deleted (CASCADE).
+ - Deleting a DOCUMENT   -> citations kept with document_id = NULL;
+                           the PDF file is removed by the backend.
+ - Deleting a CITATION   -> message kept with meta_data = NULL.
+
+
+================================================================================
+ IMPORTANT NOTES
+================================================================================
+ 1. PDF binaries are NOT in PostgreSQL. They live on disk at:
+      C:\Users\Nitro5\Desktop\project\pdf\<sha256>.pdf
+    PostgreSQL `documents` only stores their metadata.
+
+ 2. Chunks and embeddings are NOT in PostgreSQL. They are stored in Chroma at:
+      C:\Users\Nitro5\Desktop\project\backend\data\chroma\chroma.sqlite3
+    Collection name: chunks (cosine distance).
+
+ 3. `history` and `messages` are seeded but the current POST /chat does not
+    persist exchanges; the frontend still uses localStorage mock histories.
+
+ 4. Schema source files:
+      database/02_schema.sql        core tables
+      database/03_seed.sql          example rows
+      database/09_ingestion.sql     keywords, status_detail, validated
+      database/10_metadata_mode.sql metadata_mode column
+
+================================================================================
+ END OF FILE
+================================================================================
